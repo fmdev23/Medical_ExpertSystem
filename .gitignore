@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.env
+.env.*
+!.env.example
+.local-backups/
+.runtime/
+artifacts/
+.run-tmp/
+data/raw/
+
+dist/

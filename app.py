@@ -1,288 +1,405 @@
-"""
-  FLASK APP
-"""
-
-from flask import Flask, render_template, request, jsonify, session, Response, stream_with_context
-import os
+"""Y-AI research application. Core inference works without external AI services."""
+import copy
 import json
-from datetime import datetime
-import re
-from typing import Dict, List, Optional, Tuple
+import logging
+import os
+import secrets
+import subprocess
+import sys
+import threading
+import time
+from collections import defaultdict, deque
+from datetime import datetime, timezone
+from pathlib import Path
 
-from nlp import (
-    extract_symptoms_hybrid,
-    symptoms_to_vietnamese,
-    normalize_text,
+sys.dont_write_bytecode=True
+PROJECT_ROOT=Path(__file__).resolve().parent
+
+# Direct launch uses the project's Python even if the terminal uses another one.
+if __name__=="__main__":
+    local_python=PROJECT_ROOT/".venv"/"Scripts"/"python.exe"
+    if local_python.is_file() and Path(sys.prefix).resolve()!=local_python.parent.parent.resolve():
+        raise SystemExit(subprocess.call([str(local_python),"-B",str(Path(__file__).resolve()),*sys.argv[1:]]))
+
+
+def load_environment(path=None):
+    path=Path(path) if path else PROJECT_ROOT/".env"
+    if path.is_file():
+        for line in path.read_text("utf-8-sig").splitlines():
+            if line.strip() and not line.lstrip().startswith("#") and "=" in line:
+                key,value=line.split("=",1)
+                key=key.strip()
+                if key.replace("_","").isalnum():
+                    os.environ.setdefault(key,value.strip().strip("\"'"))
+
+
+load_environment()
+
+from flask import Flask, Response, jsonify, render_template, request, session
+from werkzeug.exceptions import HTTPException
+from conversation import (
+    FACT_STATE_LABELS, dialogue_move, merge_facts, new_conversation,
+    reported_condition_updates, reported_condition_views, understand_turn,
 )
-
-from engine import run_inference, build_response_text
+from chatbot import (FIELDS, INFORMATIONAL_INTENTS, MENTAL_CONTEXT_SIGNS, assess_case, chat_intent, compose_reply, contextual_assessment, detail_duration, dialogue_reply, focus_reply, guidance,
+                     mental_health_concern, next_question, remember, reported_definitions, understand_automatic, update_profile)
+from diagnosis import local_model
+from diagnosis_data import DEMO_LABELS
+from knowledge_base import get_knowledge_status
+from nlp import extract_symptoms_with_context, fold_text, format_temperature, split_subject_reports, symptoms_to_vietnamese
+from safety import assess_safety, emergency_reply
+from storage import Store
 
 app = Flask(__name__)
-app.secret_key = os.environ.get(
-    "SECRET_KEY",
-    "yai-medical-chatbot-default-key-please-override-in-production"
-)
+configured_secret = os.environ.get("SECRET_KEY")
+if os.environ.get("APP_ENV") == "production" and not configured_secret:
+    raise RuntimeError("SECRET_KEY must be configured for production")
+app.config.update(SECRET_KEY=configured_secret or secrets.token_hex(32),
+                  MAX_CONTENT_LENGTH=16_384, SESSION_COOKIE_HTTPONLY=True,
+                  SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=os.environ.get("APP_ENV") == "production",
+                  STORE_PATH=os.environ.get("YAI_STORE_PATH", str(Path(__file__).parent / ".runtime" / "yai.sqlite3")))
+_store_cache = {}
+_store_lock = threading.Lock()
+_rates = defaultdict(deque)
+_rate_lock = threading.Lock()
 
-# ─── MESSAGES ─────────────────────────────────────────────
-WELCOME_MESSAGE = (
-    "Xin chào! Tôi là **Y-AI** — hệ chuyên gia hỗ trợ đối chiếu triệu chứng.\n\n"
-    "Tôi sử dụng tập luật suy diễn y khoa và nhận diện từ khóa triệu chứng "
-    "để đưa ra gợi ý tham khảo ban đầu.\n\n"
-    "📝 Hãy kể cho tôi nghe bạn đang có những triệu chứng gì?\n"
-    "Ví dụ: _'Tôi bị sốt cao, đau đầu và nổi mẩn đỏ'_\n\n"
-    "💡 _Bạn cũng có thể cho tôi biết triệu chứng bạn KHÔNG có, "
-    "ví dụ: 'không ho', 'không sốt' để tôi phân tích chính xác hơn._"
-)
 
-# ─── FOLLOW-UP QUESTION BANKS ─────────────────────────────
-DIFFERENTIAL_QUESTIONS: Dict = {
-    ("influenza",       "common_cold"):       ("muscle_pain",         "Bạn có bị đau cơ, nhức mỏi toàn thân không?"),
-    ("influenza",       "covid_19"):          ("loss_of_smell",       "Bạn có bị mất khứu giác hoặc vị giác không?"),
-    ("covid_19",        "influenza"):         ("loss_of_taste",       "Bạn có cảm giác ăn không thấy vị hoặc không ngửi được mùi không?"),
-    ("covid_19",        "pneumonia"):         ("shortness_of_breath", "Bạn có khó thở không? Nếu có thì SpO2 là bao nhiêu?"),
-    ("pneumonia",       "bronchitis"):        ("shortness_of_breath", "Bạn có cảm thấy khó thở hoặc thở nông không?"),
-    ("gastroenteritis", "food_poisoning"):    ("vomiting",            "Triệu chứng xuất hiện ngay sau khi ăn không?"),
-    ("dengue_fever",    "influenza"):         ("rash",                "Bạn có nổi ban đỏ trên da không? Và đau khớp có dữ dội không?"),
-    ("uti",             "diabetes_symptoms"): ("burning_urination",   "Khi tiểu có bị buốt hoặc đau không?"),
-}
+def get_store():
+    path = app.config["STORE_PATH"]
+    with _store_lock:
+        if path not in _store_cache:
+            _store_cache[path] = Store(path)
+    return _store_cache[path]
 
-DISEASE_FOLLOWUP: Dict[str, Tuple[str, str]] = {
-    "influenza":             ("chills",             "Bạn có bị ớn lạnh, rùng mình kèm sốt không?"),
-    "common_cold":           ("sneezing",           "Bạn có hắt hơi nhiều không?"),
-    "covid_19":              ("loss_of_smell",      "Bạn có mất khứu giác hoặc vị giác không?"),
-    "pneumonia":             ("chest_pain",         "Bạn có cảm thấy đau hoặc tức ngực không?"),
-    "dengue_fever":          ("rash",               "Bạn có nổi ban đỏ hoặc chấm đỏ trên da không?"),
-    "food_poisoning":        ("vomiting",           "Bạn có bị nôn mửa nhiều không?"),
-    "gastroenteritis":       ("diarrhea",           "Bạn đi ngoài như thế nào — lỏng hay bình thường?"),
-    "allergy":               ("eye_redness",        "Mắt bạn có bị đỏ hoặc ngứa mắt không?"),
-    "uti":                   ("frequent_urination", "Bạn có cảm thấy phải đi tiểu thường xuyên không?"),
-    "hepatitis":             ("dark_urine",         "Nước tiểu của bạn có màu vàng đậm hoặc sẫm không?"),
-    "cardiac_issue":         ("palpitations",       "Tim bạn có đập nhanh hoặc cảm giác hồi hộp không?"),
-    "hypertension_headache": ("dizziness",          "Bạn có bị chóng mặt hoặc hoa mắt kèm đau đầu không?"),
-    "bronchitis":            ("chest_pain",         "Bạn có cảm thấy tức ngực khi ho không?"),
-    "pharyngitis":           ("swollen_lymph",      "Bạn có thấy nổi hạch hoặc cứng dưới cổ không?"),
-}
 
-# ─── SESSION MANAGEMENT ───────────────────────────────────
-def get_session_data() -> Dict:
-    if "conv" not in session:
-        session["conv"] = {
-            "confirmed_symptoms": [],
-            "denied_symptoms":    [],
-            "intensities":        {},
-            "mention_counts":     {},
-            "turn_count":         0,
-            "last_diseases":      [],
-            "asked_questions":    [],
-            "uncertain_turns":    0,
-        }
-    return session["conv"]
+def get_session_data():
+    if "sid" not in session:
+        session["sid"] = secrets.token_urlsafe(32)
+    return get_store().load(session["sid"]) or new_conversation()
 
-def save_session(conv: Dict) -> None:
-    session["conv"] = {k: v for k, v in conv.items() if k != "chat_history"}
-    session.modified = True
 
-def _merge_nlp_into_session(conv: Dict, nlp_result: Dict) -> None:
-    new_confirmed = nlp_result["confirmed"]
-    new_denied    = nlp_result["denied"]
-    new_intens    = nlp_result["intensities"]
+def save_session(conv):
+    get_store().save(session["sid"], conv)
 
-    for s in new_confirmed:
-        if s not in conv["confirmed_symptoms"]:
-            conv["confirmed_symptoms"].append(s)
-        old_i = conv["intensities"].get(s, 1.0)
-        conv["intensities"][s] = max(old_i, new_intens.get(s, 1.0))
-        conv["mention_counts"][s] = conv["mention_counts"].get(s, 0) + 1
 
-    for s in new_denied:
-        if s not in conv["denied_symptoms"]:
-            conv["denied_symptoms"].append(s)
-        if s in conv["confirmed_symptoms"]:
-            conv["confirmed_symptoms"].remove(s)
-            conv["intensities"].pop(s, None)
+def clear_session():
+    if session.get("sid"):
+        get_store().delete(session["sid"])
+    session.clear()
 
-# ─── INTENT DETECTION ─────────────────────────────────────
-def _normalize_command_text(text: str) -> str:
-    norm = normalize_text(text)
-    return re.sub(r"\s+", " ", norm).strip(" .,;:!?")
 
-def _contains_standalone_phrase(text: str, phrase: str) -> bool:
-    return re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text) is not None
-
-def detect_intent(text: str) -> str:
-    norm = _normalize_command_text(text)
-    token_count = len(norm.split()) if norm else 0
-
-    reset_commands = ["reset", "làm lại", "bắt đầu lại", "xoá hết", "clear", "thử lại", "bắt đầu từ đầu"]
-    greeting_commands = ["xin chào", "chào", "hello", "hi", "hey", "start", "bắt đầu"]
-    help_commands = ["giúp tôi", "hướng dẫn", "help", "hỗ trợ"]
-
-    if norm in reset_commands: return "reset"
-    if token_count <= 4 and any(_contains_standalone_phrase(norm, kw) for kw in greeting_commands): return "greeting"
-    if token_count <= 5 and any(_contains_standalone_phrase(norm, kw) for kw in help_commands): return "help"
-
+def detect_intent(text):
+    norm = fold_text(text).strip(" .,;:!?")
+    if norm in {"reset", "lam lai", "bat dau lai", "xoa het", "clear"}:
+        return "reset"
+    if norm in {"xin chao", "chao", "hello", "hi", "hey", "start"}:
+        return "greeting"
+    if norm in {"help", "huong dan", "giup toi", "ho tro"}:
+        return "help"
     return "symptom"
 
-# ─── FOLLOW-UP QUESTION SELECTOR ──────────────────────────
-_FOLLOWUP_CONF_THRESHOLD = 0.78  
 
-def pick_followup_question(conv: Dict, inference: Dict) -> Optional[str]:
-    results = inference.get("results", [])
-    asked   = set(conv.get("asked_questions", []))
-    known   = set(conv["confirmed_symptoms"] + conv["denied_symptoms"])
+@app.before_request
+def validate_origin_and_limit():
+    if request.method == "POST":
+        origin = request.headers.get("Origin")
+        if origin and origin.rstrip("/") != request.host_url.rstrip("/"):
+            return jsonify(error="origin_not_allowed", reply="Yêu cầu không hợp lệ."), 403
+        if request.headers.get("Sec-Fetch-Site") == "cross-site":
+            return jsonify(error="origin_not_allowed", reply="Yêu cầu không hợp lệ."), 403
+        if not app.testing:
+            now = time.monotonic()
+            with _rate_lock:
+                if len(_rates) > 1000:
+                    for key in list(_rates):
+                        if not _rates[key] or now - _rates[key][-1] > 60:
+                            del _rates[key]
+                queue = _rates[request.remote_addr or "local"]
+                while queue and now - queue[0] > 60:
+                    queue.popleft()
+                if len(queue) >= 60:
+                    return jsonify(error="rate_limit", reply="Vui lòng chờ một lát rồi thử lại."), 429
+                queue.append(now)
 
-    if conv.get("uncertain_turns", 0) >= 2:
+
+def payload():
+    if not request.is_json:
         return None
+    data = request.get_json(silent=True)
+    return data if isinstance(data, dict) else None
 
-    def can_ask(sym: str) -> bool:
-        return sym not in known and sym not in asked
 
-    if inference.get("uncertain") and len(results) >= 2 and results[0]["confidence"] < _FOLLOWUP_CONF_THRESHOLD:
-        d1, d2 = results[0]["disease"], results[1]["disease"]
-        for pair in [(d1, d2), (d2, d1)]:
-            if pair in DIFFERENTIAL_QUESTIONS:
-                sym, question = DIFFERENTIAL_QUESTIONS[pair]
-                if can_ask(sym):
-                    conv["asked_questions"].append(sym)
-                    return question
+def bad_request():
+    return jsonify(error="invalid_request", reply="Nội dung phải là chuỗi từ 1 đến 2000 ký tự.", results=[], symptoms=[]), 400
 
-    if results and results[0]["confidence"] < _FOLLOWUP_CONF_THRESHOLD:
-        top = results[0]["disease"]
-        if top in DISEASE_FOLLOWUP:
-            sym, question = DISEASE_FOLLOWUP[top]
-            if can_ask(sym):
-                conv["asked_questions"].append(sym)
-                return question
 
-    return None
+@app.errorhandler(Exception)
+def handle_error(error):
+    if isinstance(error, HTTPException):
+        return jsonify(error="invalid_request", reply="Yêu cầu không hợp lệ."), error.code
+    logging.getLogger(__name__).error("Request failed: %s", type(error).__name__)
+    return jsonify(error="internal_error", reply="Không xử lý được yêu cầu. Vui lòng thử lại."), 500
 
-# ─── SSE HELPERS ──────────────────────────────────────────
-def _sse(data: Dict) -> str:
-    return f"data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
-def _sse_progress(stage: str, pct: int) -> str:
-    return _sse({"type": "progress", "stage": stage, "pct": pct})
-
-# ─── ROUTES ───────────────────────────────────────────────
-@app.route("/")
+@app.get("/")
 def index():
     return render_template("index.html")
 
-@app.route("/api/chat", methods=["POST"])
+
+@app.post("/api/chat")
 def chat():
-    try:
-        data    = request.get_json(silent=True) or {}
-        message = data.get("message", "").strip()
-
-        if not message:
-            return jsonify({"reply": "Bạn chưa nhập gì cả. Hãy mô tả triệu chứng của bạn.", "symptoms": [], "results": []})
-
-        conv = get_session_data()
-        conv["turn_count"] = conv.get("turn_count", 0) + 1
-        intent = detect_intent(message)
-
-        if intent == "reset":
-            session.pop("conv", None)
-            return jsonify({"reply": "Đã làm mới cuộc trò chuyện.\n\n" + WELCOME_MESSAGE, "symptoms": [], "results": [], "intent": "reset", "turn": 0})
-
-        if intent == "help":
-            save_session(conv)
-            return jsonify({"reply": "**Cách sử dụng Y-AI:**\n\n- Mô tả triệu chứng bạn đang gặp\n- Có thể nêu triệu chứng không có, ví dụ: **không sốt**, **không ho**\n- Gõ **reset** để bắt đầu lại từ đầu", "symptoms": [], "results": [], "intent": "help", "turn": conv["turn_count"]})
-
-        # STEP 1 — NLP
-        nlp_result = extract_symptoms_hybrid(message)
-        _merge_nlp_into_session(conv, nlp_result)
-
-        confirmed = conv["confirmed_symptoms"]
-        denied    = conv["denied_symptoms"]
-        intens    = conv["intensities"]
-        mentions  = conv["mention_counts"]
-
-        if not confirmed:
-            clarify = "Tôi chưa nhận được triệu chứng cụ thể từ mô tả của bạn.\nHãy thử nêu rõ hơn, ví dụ: _'Tôi bị sốt, ho'_"
-            if denied:
-                dn_display = symptoms_to_vietnamese(denied)
-                clarify += f"\n\n_(Đã ghi nhận bạn không có: {', '.join(dn_display)})_"
-            save_session(conv)
-            return jsonify({"reply": clarify, "symptoms": [], "results": [], "intent": "symptom", "turn": conv["turn_count"]})
-
-        # STEP 2 — RULE ENGINE INFERENCE
-        inference = run_inference(symptoms=confirmed, denied_symptoms=denied, intensities=intens, mention_counts=mentions)
-
-        if inference["uncertain"]:
-            conv["uncertain_turns"] = conv.get("uncertain_turns", 0) + 1
-        else:
-            conv["uncertain_turns"] = 0
-
-        sym_display    = symptoms_to_vietnamese(confirmed)
-        denied_display = symptoms_to_vietnamese(denied) if denied else []
-        followup       = pick_followup_question(conv, inference)
-
-        result_summary = [
-            {"name_vi": r["name_vi"], "confidence": r["confidence"], "severity": r["severity"], "see_doctor": r["see_doctor"]}
-            for r in inference["results"]
-        ]
-
-        conv["last_diseases"] = [r["disease"] for r in inference["results"]]
+    data = payload()
+    if data is None or not isinstance(data.get("message"), str) or not 0 < len(data["message"].strip()) <= 2000:
+        return bad_request()
+    message = data["message"].strip()
+    intent = detect_intent(message)
+    if intent == "reset":
+        clear_session()
+        return jsonify(reply="Đã làm mới hội thoại. Bạn hãy mô tả triệu chứng hiện tại.", intent="reset", symptoms=[], denied=[], resolved=[], results=[], turn=0)
+    if intent in {"greeting", "help"}:
+        conv=get_session_data()
+        reply="Chào bạn! Bạn có thể kể điều đang khó chịu, từ khi nào, hoặc hỏi tiếp về tình trạng vừa trao đổi. Mình sẽ giữ bối cảnh; bạn không cần chọn chế độ hay bấm nút trả lời."
+        urgent = bool(conv.get("urgent"))
+        if urgent:
+            reply = emergency_reply(conv.get("safety_flags", ()))
+        remember(conv,message,reply)
         save_session(conv)
-
-        _uncertain = inference["uncertain"]
-
-        # STEP 3 — INSTANT SSE STREAM
-        def generate():
-            yield _sse({
-                "type":         "meta",
-                "symptoms":     sym_display,
-                "denied":       denied_display,
-                "uncertain":    _uncertain,
-                "llm_fallback": False,
-                "intent":       "symptom",
-                "turn":         conv["turn_count"],
-            })
-
-            yield _sse_progress("Đang đối chiếu tập luật y khoa…", 50)
-
-            full_reply = build_response_text(
-                inference_result = inference,
-                symptoms         = confirmed,
-                symptom_display  = sym_display,
-                denied_display   = denied_display if denied_display else None,
-            )
-            
+        return jsonify(reply=reply, intent=intent, urgent=urgent, results=conv.get("last_results", []),
+                       symptoms=symptoms_to_vietnamese(conv["confirmed_symptoms"]))
+    conv = get_session_data()
+    conv["method"] = "auto"
+    conv["turn_count"] += 1
+    original_message = message
+    message, other_reports = split_subject_reports(message)
+    other_flags = set()
+    for report in other_reports:
+        other_case = new_conversation()
+        merge_facts(other_case, extract_symptoms_with_context(report, allow_other_subject=True))
+        other_flags.update(assess_safety(report, other_case)["flags"])
+    definitions = reported_definitions()
+    if other_reports and not message:
+        current_flags = conv.get("safety_flags", [])
+        flags = sorted(other_flags | set(current_flags))
+        urgent = bool(conv.get("urgent") or other_flags)
+        if conv.get("urgent"):
+            reply = emergency_reply(current_flags)
+        elif other_flags:
+            reply = emergency_reply(other_flags, other_person=True)
+        else:
+            reply = "Mô tả có nhắc đến người khác. Bạn có thể bắt đầu phiên mới để ghi riêng triệu chứng của người đó."
+        remember(conv, original_message, reply)
+        save_session(conv)
+        return jsonify(reply=reply, urgent=urgent, safety={"urgent":urgent, "flags":flags, "review_status":"research_unvalidated"}, facts=conv["facts"],
+                       symptoms=symptoms_to_vietnamese(conv["confirmed_symptoms"]),
+                       denied=symptoms_to_vietnamese(conv["denied_symptoms"]),
+                       resolved=symptoms_to_vietnamese(conv["resolved_symptoms"]),
+                       unknown=symptoms_to_vietnamese(conv.get("unknown_symptoms", [])),
+                       reported_conditions=reported_condition_views(conv, definitions),
+                       processing=conv.get("processing", {}), followup=None if urgent else conv.get("pending_question"),
+                       results=[] if urgent else conv.get("last_results", []))
+    conversational_intent = chat_intent(message)
+    informational = conversational_intent in INFORMATIONAL_INTENTS
+    changes = {} if informational else reported_condition_updates(message, conv, definitions)
+    excluded_terms = {alias for code in changes for alias in definitions[code]["aliases"]}
+    baseline_case = copy.deepcopy(conv)
+    baseline_understood = understand_turn(message, baseline_case, excluded_terms=excluded_terms)
+    codes = {code for field in FIELDS.values() for code in baseline_understood.get(field, ())}
+    move = dialogue_move(message)
+    if changes or (codes and (move != "vague" or codes != set(baseline_understood.get("unknown", ())))):
+        move = None
+    if move:
+        conversational_intent = move
+        informational = False
+    mental_followup = (
+        conv.get("focus") == "mental_health" and not changes and not baseline_understood.get("unparsed_complaint")
+        and codes <= MENTAL_CONTEXT_SIGNS and (codes or conversational_intent in {"assessment", "care"} or detail_duration(message))
+    )
+    mental = not informational and (mental_health_concern(message) or mental_followup)
+    if mental:
+        for field in FIELDS.values():
+            baseline_understood[field] = [code for code in baseline_understood.get(field, ()) if code not in MENTAL_CONTEXT_SIGNS]
+    if not informational:
+        merge_facts(baseline_case, baseline_understood)
+    baseline_guard = assess_safety(message, baseline_case)
+    understood = baseline_understood
+    if (not informational and not move and not mental and not changes and not other_flags
+            and not baseline_guard["urgent"] and not conv.get("urgent")
+            and "mentions" in baseline_understood and (baseline_understood.get("unparsed_complaint")
+                                                      or not contextual_assessment(baseline_case))):
+        understood = understand_automatic(message, conv, baseline_understood)
+    if conversational_intent=="symptoms" and understood.get("language_intent") in {"assessment","care","thanks","about"}:
+        conversational_intent=understood["language_intent"]
+    informational = conversational_intent in INFORMATIONAL_INTENTS
+    conv["profile_updates"] = {}
+    if not informational:
+        conv["pending_question"] = baseline_case["pending_question"]
+        if not mental:
+            update_profile(conv, message, understood)
+        merge_facts(conv, understood)
+    if changes:
+        reports = conv.setdefault("reported_conditions", {})
+        for code, item in changes.items():
+            previous = reports.get(code, {}).get("state")
+            if previous in {"test_positive", "clinician_reported"} and item["state"] in {"reported", "suspected"}:
+                item["state"] = previous
+            reports[code] = item
+        if (conv.get("pending_question") or {}).get("condition") in changes:
+            conv["pending_question"] = None
+    guard = assess_safety(message, conv)
+    # A warning is retained for this session; a language model or later unrelated
+    # message cannot silently dismiss an earlier safety event.
+    guard["urgent"] = guard["urgent"] or baseline_guard["urgent"] or bool(conv.get("urgent"))
+    guard["flags"] = sorted(set(guard["flags"] + baseline_guard["flags"] + conv.get("safety_flags", [])))
+    present = conv["confirmed_symptoms"]
+    denied = symptoms_to_vietnamese(conv["denied_symptoms"])
+    resolved = symptoms_to_vietnamese(conv["resolved_symptoms"])
+    newly_resolved = symptoms_to_vietnamese([code for code in conv["resolved_symptoms"]
+                                             if conv["facts"][code]["turn"] == conv["turn_count"]])
+    display = symptoms_to_vietnamese(present)
+    diagnosis = {"provider": "safety_rules" if guard["urgent"] else "not_requested"}
+    inference = {"results": [], "uncertain": True, "gap": 0}
+    followup = None
+    if guard["urgent"]:
+        conv["pending_question"] = None
+        reply = emergency_reply(guard["flags"])
+    else:
+        profile = conv.get("profile", {})
+        if (present or profile.get("temperature_c") is not None) and profile.get("age", 18) >= 18:
+            matched = assess_case(conv)
+            if matched is not None:
+                inference = matched
+                diagnosis = matched["diagnosis"]
+            else:
+                diagnosis = {"provider": "knowledge_base", "status": "uncertain"}
+        suggestions = understood.get("language_suggestions", [])
+        has_update = changes or conv["profile_updates"] or any(understood.get(field) for field in FIELDS.values())
+        clarify = (conversational_intent == "symptoms" and not has_update
+                   and (not suggestions or inference.get("priority"))
+                   and (present or conv.get("reported_conditions") or conv.get("pending_question")
+                        or understood.get("unparsed_complaint")))
+        if move:
+            reply = dialogue_reply(conv, inference, move, message, understood)
+        elif mental or clarify:
+            if mental:
+                conv["pending_question"] = None
+            conversational_intent = "mental_health" if mental else "clarification"
+            reply = focus_reply(conv, inference, conversational_intent, message)
+        else:
+            if ((conversational_intent == "symptoms" and (present or suggestions or changes))
+                or (conversational_intent == "assessment" and changes)):
+                followup = next_question(conv, inference, suggestions)
+            reply = compose_reply(conv, inference, conversational_intent, message)
             if followup:
-                full_reply += f"\n\n---\n💬 **Câu hỏi thêm:** {followup}"
+                reply += "\n\n" + ("Để phân biệt rõ hơn: " if followup["kind"] == "differential" else "") + followup["text"]
+        if not move and (mental or (has_update and not informational)):
+            conv["focus"] = "mental_health" if mental else "symptoms"
+        elif clarify:
+            conv.pop("focus", None)
+    if newly_resolved and not guard["urgent"]:
+        reply += "\n\nĐã ghi nhận triệu chứng đã hết: " + ", ".join(newly_resolved) + "."
+    temperature = conv["profile_updates"].get("temperature_c")
+    if (temperature is not None and not guard["urgent"]
+            and diagnosis.get("pattern") != "high_measured_temperature"):
+        reply = f"Mình ghi nhận nhiệt độ bạn báo là {format_temperature(temperature)}.\n\n" + reply
+    if other_flags and not guard["urgent"]:
+        reply = emergency_reply(other_flags, other_person=True) + "\n\nVề phần bạn vừa kể:\n\n" + reply
+    wording={"status":"not_used","provider":"safety_rules" if guard["urgent"] else "knowledge_base"}
+    if conversational_intent in {"symptoms", "assessment", "care"} and diagnosis.get("status") == "shown" and diagnosis["provider"] == "local_diagnosis_model":
+        wording = {"reply": reply, "status": "ready", "provider": "local_diagnosis_model"}
+    conv["wording_status"] = wording["status"]
+    processing={"understanding":understood.get("analysis",{"provider":"dictionary"}), "diagnosis": diagnosis,
+                "response_provider":wording["provider"],"response_status":wording["status"],
+                "fallback_reason":wording.get("reason"),"attempts":wording.get("attempts",[]),"knowledge_grounded":True}
+    conv["processing"]=processing
+    summaries = [{k: r.get(k) for k in ["disease", "family", "name_vi", "confidence", "score_type", "review_status", "severity", "see_doctor", "supporting", "missing_all", "sources"]} for r in inference["results"]]
+    for result in summaries:
+        result["supporting_names"] = symptoms_to_vietnamese(result.get("supporting") or [])
+        result["missing_names"] = symptoms_to_vietnamese(result.get("missing_all") or [])
+    conv["urgent"] = guard["urgent"]
+    conv["safety_flags"] = guard["flags"]
+    conv["last_results"] = summaries
+    conv["last_dialogue_move"] = move
+    remember(conv,original_message,reply)
+    save_session(conv)
+    def event(item):
+        return "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
+    events = [event(dict(type="meta", symptoms=display, denied=denied, resolved=resolved,
+                         urgent=guard["urgent"], safety=guard, uncertain=inference["uncertain"],
+                         unknown=symptoms_to_vietnamese(conv.get("unknown_symptoms",[])),
+                         turn=conv["turn_count"], intent="symptom", conversation_intent=conversational_intent,
+                         llm_fallback=wording["status"]=="fallback",processing=processing,
+                         followup=followup, pending_question=conv.get("pending_question"), facts=conv["facts"],
+                         reported_conditions=reported_condition_views(conv, definitions))),
+              event(dict(type="text",content=reply)), event(dict(type="done",results=summaries))]
+    return Response(iter(events), content_type="text/event-stream; charset=utf-8", headers={"Cache-Control":"no-cache", "X-Accel-Buffering":"no"})
 
-            yield _sse_progress("Đã trích xuất kết quả!", 100)
-            yield _sse({"type": "text", "content": full_reply})
-            yield _sse({"type": "done", "results": result_summary})
 
-        return Response(stream_with_context(generate()), content_type="text/event-stream; charset=utf-8", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"})
-
-    except Exception as e:
-        return jsonify({"reply": f"Lỗi hệ thống: {str(e)}", "symptoms": [], "results": []})
-
-@app.route("/api/reset", methods=["POST"])
+@app.post("/api/reset")
 def reset():
-    session.pop("conv", None)
-    return jsonify({"status": "ok"})
+    clear_session()
+    return jsonify(status="ok")
 
-@app.route("/api/status")
+
+@app.get("/api/status")
 def status():
-    return jsonify({
-        "status":       "running",
-        "version":      "4.0",
-        "backend":      "Rule-based medical expert system",
-        "session_type": "cookie",
-        "time":         datetime.now().isoformat(),
-    })
+    model = local_model()
+    return jsonify(status="running", version="7.0-simple", session_type="server-side-sqlite",
+                   backend="Sourced assessment + DDXPlus cross-check" if model else "Sourced assessment",
+                   clinical_validation="not_established",
+                   disease_scope=sorted({code for topic in guidance() for code in topic["diseases"]}),
+                   disease_model={"dataset": model["dataset"], "model": model["model"],
+                                  "disease_scope": sorted(DEMO_LABELS[label][0] for label in model["policy"])} if model else None,
+                   reported_condition_scope=sorted(reported_definitions()),
+                   knowledge_base=get_knowledge_status(), time=datetime.now(timezone.utc).isoformat())
 
-# ─── MAIN ─────────────────────────────────────────────────
+
+@app.get("/api/case")
+def case_summary():
+    conv = get_store().load(session["sid"]) if session.get("sid") else None
+    conv = conv or new_conversation()
+    from nlp import SYMPTOM_DISPLAY
+    lines = ["Y-AI — TÓM TẮT THÔNG TIN TRƯỚC KHI KHÁM", "Số lượt: " + str(conv["turn_count"])]
+    if conv.get("profile",{}).get("duration"):
+        lines.append("Thời gian bạn đã mô tả: " + conv["profile"]["duration"])
+    if conv.get("profile", {}).get("abdominal_duration"):
+        lines.append("Thời gian đau bụng: " + conv["profile"]["abdominal_duration"])
+    if (temperature := conv["profile"].get("temperature_c")) is not None:
+        lines.append("Nhiệt độ đã báo — " + format_temperature(temperature))
+    for key,label in [("impact","Mức ảnh hưởng sinh hoạt"),("headache_side","Vị trí đau đầu"),
+                      ("headache_quality","Tính chất đau đầu"),("abdominal_location","Vị trí đau bụng")]:
+        if conv.get("profile",{}).get(key):
+            lines.append(label+": "+str(conv["profile"][key]))
+    lines += ["", "Dữ kiện hiện tại:"]
+    lines += [SYMPTOM_DISPLAY.get(code,code) + ": " + FACT_STATE_LABELS[fact["state"]] for code,fact in conv["facts"].items()]
+    reports = reported_condition_views(conv, reported_definitions())
+    if reports:
+        lines += ["", "Thông tin bệnh do bạn cung cấp"]
+        lines += [report["name"] + " · " + report["label"] for report in reports]
+    if conv.get("last_results"):
+        provider = conv.get("processing", {}).get("diagnosis", {}).get("provider")
+        title = "Nhận định từ mô hình DDXPlus" if provider == "local_diagnosis_model" else "Kết quả đối chiếu theo luật"
+        lines += ["", title]
+        lines += [r["name_vi"] for r in conv["last_results"]]
+    if conv.get("urgent"):
+        lines += ["", "Phiên có cảnh báo cần ưu tiên đánh giá y tế. Không chờ kết quả đối chiếu của ứng dụng."]
+    lines += ["", "Tóm tắt phục vụ trao đổi thông tin trước khi khám."]
+    return jsonify(summary_text="\n".join(lines), urgent=bool(conv.get("urgent")), facts=conv["facts"], symptoms=symptoms_to_vietnamese(conv["confirmed_symptoms"]),
+                   denied=symptoms_to_vietnamese(conv["denied_symptoms"]),
+                   resolved=symptoms_to_vietnamese(conv["resolved_symptoms"]),
+                   unknown=symptoms_to_vietnamese(conv.get("unknown_symptoms", [])),
+                   method=conv.get("method", "dictionary"), turn=conv["turn_count"],
+                   results=conv.get("last_results", []), followup=conv.get("pending_question"), reported_conditions=reports,
+                   messages=conv.get("messages", []), profile=conv.get("profile", {}),
+                   processing=conv.get("processing",{}),
+                   notice="Tóm tắt dữ kiện của phiên, không phải bệnh án hoặc kết luận chẩn đoán.")
+
+
+@app.get("/api/providers/status")
+def provider_status():
+    from providers import chat_configuration
+    return jsonify(chat=chat_configuration())
+
+
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 10000))
-    print("=" * 60)
-    print("  Y-AI v4.0 — Rule-based Medical Expert System")
-    print(f"  PORT    : {port}")
-    print("  BACKEND : NLP Keyword Matching + Decision Rules")
-    print(f"  URL     : http://127.0.0.1:{port}")
-    print("=" * 60)
-    app.run(host="0.0.0.0", port=port, debug=False, threaded=True)
+    local_model()
+    app.run(host=os.environ.get("HOST","127.0.0.1"),port=int(os.environ.get("PORT","10000")),debug=False,threaded=True)

@@ -472,6 +472,8 @@ body.sidebar-active {
   box-shadow: var(--shadow-sm);
 }
 
+.result-group { display: block; color: var(--text-secondary); margin-bottom: 3px; }
+
 .result-header {
   display: flex;
   align-items: center;
@@ -1459,3 +1461,14 @@ body.sidebar-active {
 .brand-icon img  { animation: yaiLogoIn 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) 0.05s both; }
 .header-icon img { animation: yaiLogoIn 0.38s cubic-bezier(0.34, 1.56, 0.64, 1) 0.08s both; }
 /* bot-avatar không cần animation vì xuất hiện theo từng tin nhắn */
+
+#denied-tags .sym-tag { background:#fff4e0; color:#79530b; margin-top:6px; }
+#resolved-tags .sym-tag { background:#eef1f4; color:#4a596b; margin-top:6px; }
+
+.followup-panel { margin:8px 24px; padding:12px 16px; border:1px solid var(--border-focus); border-radius:8px; background:var(--surface-3); }
+.followup-panel[hidden] { display:none; }
+.followup-panel small { color:var(--text-secondary); }
+.followup-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
+.followup-actions button { padding:8px 16px; border:1px solid var(--border-focus); border-radius:6px; background:white; color:var(--accent-dark); cursor:pointer; }
+#unknown-tags .sym-tag { background:#f0ebfa; color:#574276; margin-top:6px; }
+@media(max-width:768px) { .followup-panel { margin:6px 12px; padding:10px 12px; } }

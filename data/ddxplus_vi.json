@@ -1,0 +1,304 @@
+{
+  "source": "https://doi.org/10.6084/m9.figshare.22687585.v2",
+  "scope": "Fixed positive-only projection of selected findings to chat symptom codes. Broader source questions may accept a narrower positive Vietnamese finding. Missing findings stay unobserved.",
+  "evidences": [
+    {
+      "token": "E_91",
+      "symptom": "fever",
+      "question_en": "Do you have a fever (either felt or measured with a thermometer)?",
+      "label_vi": "Sốt"
+    },
+    {
+      "token": "E_201",
+      "symptom": "cough",
+      "question_en": "Do you have a cough?",
+      "label_vi": "Ho"
+    },
+    {
+      "token": "E_97",
+      "symptom": "sore_throat",
+      "question_en": "Do you have a sore throat?",
+      "label_vi": "Đau họng"
+    },
+    {
+      "token": "E_181",
+      "symptom": "runny_nose",
+      "question_en": "Do you have nasal congestion or a clear runny nose?",
+      "label_vi": "Sổ mũi"
+    },
+    {
+      "token": "E_148",
+      "symptom": "nausea",
+      "question_en": "Are you feeling nauseous or do you feel like vomiting?",
+      "label_vi": "Buồn nôn"
+    },
+    {
+      "token": "E_94",
+      "symptom": "chills",
+      "question_en": "Have you had chills or shivers?",
+      "label_vi": "Ớn lạnh / rùng mình"
+    },
+    {
+      "token": "E_66",
+      "symptom": "shortness_of_breath",
+      "question_en": "Are you experiencing shortness of breath or difficulty breathing in a significant way?",
+      "label_vi": "Khó thở"
+    },
+    {
+      "token": "E_51",
+      "symptom": "diarrhea",
+      "question_en": "Have you had diarrhea or an increase in stool frequency?",
+      "label_vi": "Tiêu chảy"
+    },
+    {
+      "token": "E_82",
+      "symptom": "dizziness",
+      "question_en": "Do you feel lightheaded and dizzy or do you feel like you are about to faint?",
+      "label_vi": "Chóng mặt"
+    },
+    {
+      "token": "E_76",
+      "symptom": "dizziness",
+      "question_en": "Do you feel slightly dizzy or lightheaded?",
+      "label_vi": "Chóng mặt"
+    },
+    {
+      "token": "E_144",
+      "symptom": "muscle_pain",
+      "question_en": "Do you have diffuse (widespread) muscle pain?",
+      "label_vi": "Đau cơ / nhức người"
+    },
+    {
+      "token": "E_30",
+      "symptom": "bloating",
+      "question_en": "Do you feel your abdomen is bloated or distended (swollen due to pressure from inside)?",
+      "label_vi": "Đầy bụng / khó tiêu"
+    },
+    {
+      "token": "E_155",
+      "symptom": "palpitations",
+      "question_en": "Do you feel your heart is beating fast (racing), irregularly (missing a beat) or do you feel palpitations?",
+      "label_vi": "Tim đập nhanh / hồi hộp"
+    },
+    {
+      "token": "E_179",
+      "symptom": "bloody_stool",
+      "question_en": "Have you noticed light red blood or blood clots in your stool?",
+      "label_vi": "Đi ngoài ra máu"
+    },
+    {
+      "token": "E_32",
+      "symptom": "loss_of_appetite",
+      "question_en": "Do you have a decrease in appetite?",
+      "label_vi": "Chán ăn"
+    },
+    {
+      "token": "E_74",
+      "symptom": "eye_redness",
+      "question_en": "Have you noticed a diffuse (widespread) redness in one or both eyes?",
+      "label_vi": "Đỏ mắt"
+    },
+    {
+      "token": "E_9",
+      "symptom": "swollen_lymph",
+      "question_en": "Do you have swollen or painful lymph nodes?",
+      "label_vi": "Sưng hạch"
+    },
+    {
+      "token": "E_45",
+      "symptom": "blood_in_sputum",
+      "question_en": "Have you been coughing up blood?",
+      "label_vi": "Ho ra máu"
+    },
+    {
+      "token": "E_103",
+      "symptom": "loss_of_smell",
+      "question_en": "Have you lost your sense of smell?",
+      "label_vi": "Mất khứu giác"
+    },
+    {
+      "token": "E_173",
+      "symptom": "acidity",
+      "question_en": "Do you have a burning sensation that starts in your stomach then goes up into your throat, and can be associated with a bitter taste in your mouth?",
+      "label_vi": "Ợ chua / trào ngược"
+    },
+    {
+      "token": "E_50",
+      "symptom": "sweating",
+      "question_en": "Have you had significantly increased sweating?",
+      "label_vi": "Đổ mồ hôi"
+    },
+    {
+      "token": "E_211",
+      "symptom": "vomiting",
+      "question_en": "Have you vomited several times or have you made several efforts to vomit?",
+      "label_vi": "Nôn mửa"
+    },
+    {
+      "token": "E_206",
+      "symptom": "ulcers_on_tongue",
+      "question_en": "Do you have painful mouth ulcers or sores?",
+      "label_vi": "Loét miệng / nhiệt miệng"
+    },
+    {
+      "token": "E_182",
+      "symptom": "runny_nose",
+      "question_en": "Do you have greenish or yellowish nasal discharge?",
+      "label_vi": "Sổ mũi"
+    },
+    {
+      "token": "E_55_@_V_25",
+      "symptom": "headache",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "back of head",
+      "label_vi": "Đau đầu"
+    },
+    {
+      "token": "E_55_@_V_62",
+      "symptom": "headache",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "top of the head",
+      "label_vi": "Đau đầu"
+    },
+    {
+      "token": "E_55_@_V_89",
+      "symptom": "headache",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "forehead",
+      "label_vi": "Đau đầu"
+    },
+    {
+      "token": "E_55_@_V_124",
+      "symptom": "headache",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "occiput",
+      "label_vi": "Đau đầu"
+    },
+    {
+      "token": "E_55_@_V_166",
+      "symptom": "headache",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "temple(R)",
+      "label_vi": "Đau đầu"
+    },
+    {
+      "token": "E_55_@_V_167",
+      "symptom": "headache",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "temple(L)",
+      "label_vi": "Đau đầu"
+    },
+    {
+      "token": "E_55_@_V_29",
+      "symptom": "chest_pain",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "lower chest",
+      "label_vi": "Đau ngực"
+    },
+    {
+      "token": "E_55_@_V_55",
+      "symptom": "chest_pain",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "side of the chest(R)",
+      "label_vi": "Đau ngực"
+    },
+    {
+      "token": "E_55_@_V_56",
+      "symptom": "chest_pain",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "side of the chest(L)",
+      "label_vi": "Đau ngực"
+    },
+    {
+      "token": "E_55_@_V_101",
+      "symptom": "chest_pain",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "upper chest",
+      "label_vi": "Đau ngực"
+    },
+    {
+      "token": "E_55_@_V_170",
+      "symptom": "chest_pain",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "posterior chest wall(R)",
+      "label_vi": "Đau ngực"
+    },
+    {
+      "token": "E_55_@_V_171",
+      "symptom": "chest_pain",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "posterior chest wall(L)",
+      "label_vi": "Đau ngực"
+    },
+    {
+      "token": "E_55_@_V_187",
+      "symptom": "abdominal_pain",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "belly",
+      "label_vi": "Đau bụng"
+    },
+    {
+      "token": "E_55_@_V_197",
+      "symptom": "abdominal_pain",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "epigastric",
+      "label_vi": "Đau bụng"
+    },
+    {
+      "token": "E_55_@_V_87",
+      "symptom": "abdominal_pain",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "iliac fossa(R)",
+      "label_vi": "Đau bụng"
+    },
+    {
+      "token": "E_55_@_V_88",
+      "symptom": "abdominal_pain",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "iliac fossa(L)",
+      "label_vi": "Đau bụng"
+    },
+    {
+      "token": "E_55_@_V_103",
+      "symptom": "abdominal_pain",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "hypochondrium(R)",
+      "label_vi": "Đau bụng"
+    },
+    {
+      "token": "E_55_@_V_104",
+      "symptom": "abdominal_pain",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "hypochondrium(L)",
+      "label_vi": "Đau bụng"
+    },
+    {
+      "token": "E_55_@_V_129",
+      "symptom": "ear_pain",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "ear(R)",
+      "label_vi": "Đau tai"
+    },
+    {
+      "token": "E_55_@_V_130",
+      "symptom": "ear_pain",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "ear(L)",
+      "label_vi": "Đau tai"
+    },
+    {
+      "token": "E_55_@_V_39",
+      "symptom": "back_pain",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "thoracic spine",
+      "label_vi": "Đau lưng"
+    },
+    {
+      "token": "E_55_@_V_40",
+      "symptom": "back_pain",
+      "question_en": "Do you feel pain somewhere?",
+      "value_en": "lumbar spine",
+      "label_vi": "Đau lưng"
+    }
+  ]
+}

@@ -1,0 +1,529 @@
+{
+  "scope": "adult_educational_information",
+  "review_status": "source_checked_not_clinician_validated",
+  "checked_on": "2026-10-31",
+  "publisher": "NHS",
+  "notes": "Vietnamese paraphrases; not a clinical protocol or licensed diagnostic model. No medication doses.",
+  "topics": [
+    {
+      "id": "covid19",
+      "aliases": [
+        "covid 19",
+        "covid19",
+        "covid",
+        "sars cov 2"
+      ],
+      "title": "COVID‑19",
+      "diseases": [],
+      "symptoms": [
+        "fever",
+        "cough",
+        "shortness_of_breath"
+      ],
+      "description": "Sốt, ho và đau họng có thể gặp trong COVID‑19, cúm và các bệnh hô hấp khác. Kết quả xét nghiệm và thăm khám giúp phân biệt.",
+      "care": "Hạn chế tiếp xúc khi còn sốt hoặc đang thấy không khỏe. Nếu có nguy cơ bệnh nặng, hãy liên hệ cơ sở y tế sớm để hỏi về xét nghiệm và điều trị.",
+      "seek": "Cần được đánh giá sớm nếu triệu chứng nặng lên hoặc kèm phát ban. Khó thở nặng, đau ngực kéo dài hoặc lú lẫn cần trợ giúp khẩn cấp.",
+      "url": "https://www.nhs.uk/conditions/covid-19/covid-19-symptoms-and-what-to-do/",
+      "comparison_url": "https://www.cdc.gov/flu/about/flu-vs-covid19.html"
+    },
+    {
+      "id": "common_cold",
+      "aliases": [
+        "cam lanh"
+      ],
+      "title": "Cảm lạnh",
+      "diseases": [
+        "common_cold"
+      ],
+      "symptoms": [
+        "runny_nose",
+        "sneezing",
+        "sore_throat",
+        "cough"
+      ],
+      "description": "Cảm lạnh thường gây triệu chứng ở mũi và họng, xuất hiện từ từ như sổ mũi, hắt hơi, đau họng hoặc ho.",
+      "care": "Nghỉ ngơi, uống đủ nước và tránh khói thuốc; theo dõi xem triệu chứng đang giảm hay nặng lên.",
+      "seek": "Nên khám nếu khó thở, đau ngực, sốt kéo dài quá 3 ngày hoặc triệu chứng không cải thiện sau 10 ngày.",
+      "url": "https://www.nhs.uk/conditions/common-cold/"
+    },
+    {
+      "id": "influenza",
+      "aliases": [
+        "cum",
+        "cam cum"
+      ],
+      "title": "Cúm",
+      "diseases": [
+        "influenza"
+      ],
+      "symptoms": [
+        "fever",
+        "muscle_pain",
+        "cough",
+        "fatigue"
+      ],
+      "description": "Cúm thường khởi phát nhanh, có thể gây sốt, đau nhức và mệt. Chỉ dựa vào triệu chứng thì chưa phân biệt được cúm với COVID‑19.",
+      "comparison_url": "https://www.cdc.gov/flu/about/flu-vs-covid19.html",
+      "care": "Nghỉ ngơi, ngủ đủ và uống nước; hạn chế tiếp xúc khi sốt hoặc quá mệt để sinh hoạt.",
+      "seek": "Cần được đánh giá sớm nếu khó thở, rất mệt, có thai, có bệnh nền hoặc triệu chứng không cải thiện sau 7 ngày.",
+      "url": "https://www.nhs.uk/conditions/flu/"
+    },
+    {
+      "id": "pharyngitis",
+      "aliases": [
+        "viem hong",
+        "viem amidan",
+        "dau hong"
+      ],
+      "title": "Đau họng / viêm họng",
+      "diseases": [
+        "pharyngitis"
+      ],
+      "symptoms": [
+        "sore_throat"
+      ],
+      "description": "Đau họng có nhiều nguyên nhân, thường do virus; không thể suy ra cần kháng sinh chỉ từ cảm giác đau rát.",
+      "care": "Nghỉ ngơi, uống nước, chọn thức ăn mềm hoặc mát và tránh khói thuốc.",
+      "seek": "Khám nếu không đỡ sau một tuần, sốt cao hoặc có dấu mất nước. Khó thở hay không nuốt được cần trợ giúp khẩn cấp.",
+      "url": "https://www.nhs.uk/symptoms/sore-throat/"
+    },
+    {
+      "id": "bronchitis",
+      "aliases": [
+        "viem phe quan"
+      ],
+      "title": "Viêm phế quản",
+      "diseases": [
+        "bronchitis"
+      ],
+      "symptoms": [
+        "cough",
+        "phlegm"
+      ],
+      "description": "Viêm phế quản là viêm đường dẫn khí, thường có ho, đôi khi có đờm. Ho cũng có nhiều nguyên nhân khác.",
+      "care": "Nghỉ ngơi, uống nước, tránh hút thuốc và giữ vệ sinh khi ho.",
+      "seek": "Khám sớm nếu khó thở, ho ra máu, đau ngực, ho quá 3 tuần hoặc có bệnh nền; không tự kết luận viêm phế quản chỉ từ ho.",
+      "url": "https://www.nhs.uk/conditions/bronchitis/"
+    },
+    {
+      "id": "digestive",
+      "aliases": [
+        "viem da day ruot",
+        "ngo doc thuc pham",
+        "tieu chay"
+      ],
+      "title": "Tiêu chảy và nôn",
+      "diseases": [
+        "gastroenteritis",
+        "food_poisoning"
+      ],
+      "symptoms": [
+        "diarrhea",
+        "vomiting",
+        "nausea",
+        "abdominal_pain"
+      ],
+      "description": "Đau bụng kèm tiêu chảy hoặc nôn có thể gặp trong nhiễm trùng tiêu hóa và nhiều nguyên nhân khác; cần chú ý mất nước.",
+      "care": "Nghỉ ngơi, uống nước từng ngụm nếu buồn nôn và ăn khi có thể; tránh thức ăn quá béo hoặc cay.",
+      "seek": "Khám sớm nếu không giữ được nước, đi ngoài ra máu, có dấu mất nước, tiêu chảy quá 7 ngày hoặc nôn quá 2 ngày. Đau bụng đột ngột dữ dội hay nôn máu cần trợ giúp khẩn cấp.",
+      "url": "https://www.nhs.uk/symptoms/diarrhoea-and-vomiting/"
+    },
+    {
+      "id": "uti",
+      "aliases": [
+        "nhiem khuan tiet nieu",
+        "nhiem trung tieu",
+        "viem duong tiet nieu",
+        "tieu buot",
+        "uti"
+      ],
+      "title": "Nhiễm khuẩn đường tiết niệu",
+      "diseases": [
+        "uti"
+      ],
+      "symptoms": [
+        "burning_urination",
+        "frequent_urination"
+      ],
+      "description": "Tiểu buốt và tiểu nhiều có thể liên quan nhiễm khuẩn đường tiết niệu; việc xác định nguyên nhân có thể cần khám và xét nghiệm nước tiểu.",
+      "care": "Liên hệ cơ sở y tế để được đánh giá; nghỉ ngơi và uống đủ nước trong lúc chờ. Không tự chọn kháng sinh.",
+      "seek": "Cần khám sớm nếu sốt hoặc rét run, đau lưng dưới sườn, tiểu máu, có thai, là nam giới, có đái tháo đường hoặc triệu chứng nặng lên.",
+      "url": "https://www.nhs.uk/conditions/urinary-tract-infections-utis/"
+    },
+    {
+      "id": "gerd",
+      "aliases": [
+        "trao nguoc",
+        "gerd",
+        "o chua"
+      ],
+      "title": "Trào ngược dạ dày thực quản",
+      "diseases": [
+        "gerd"
+      ],
+      "symptoms": [
+        "acidity",
+        "bloating"
+      ],
+      "description": "Trào ngược có thể gây nóng rát giữa ngực và vị chua trong miệng, thường khó chịu hơn sau ăn hoặc khi nằm.",
+      "care": "Ăn thành bữa nhỏ, tránh thức ăn làm bạn khó chịu và tránh ăn sát giờ ngủ.",
+      "seek": "Khám nếu xảy ra hầu hết các ngày, nuốt vướng, nôn thường xuyên hoặc sụt cân không rõ nguyên nhân. Đau ngực mới xuất hiện cần được đánh giá, không tự coi là trào ngược.",
+      "url": "https://www.nhs.uk/conditions/heartburn-and-acid-reflux/"
+    },
+    {
+      "id": "migraine",
+      "aliases": [
+        "dau nua dau",
+        "migraine"
+      ],
+      "title": "Đau nửa đầu",
+      "diseases": [
+        "migraine"
+      ],
+      "symptoms": [
+        "headache",
+        "nausea"
+      ],
+      "description": "Đau nửa đầu có thể gây đau theo nhịp, thường một bên, kèm buồn nôn và nhạy với ánh sáng hoặc âm thanh; không phải mọi đau đầu đều là migraine.",
+      "care": "Nếu đau tái diễn, ghi lại thời điểm và biểu hiện để trao đổi với bác sĩ; khám khi cơn nặng hơn hoặc khó kiểm soát.",
+      "seek": "Đau đầu đột ngột cực kỳ dữ dội, yếu một bên, rối loạn nói, mất thị lực hoặc lú lẫn cần trợ giúp khẩn cấp.",
+      "url": "https://www.nhs.uk/conditions/migraine/"
+    },
+    {
+      "id": "allergy",
+      "aliases": [
+        "di ung"
+      ],
+      "title": "Dị ứng",
+      "diseases": [
+        "allergy"
+      ],
+      "symptoms": [
+        "itching",
+        "rash",
+        "sneezing",
+        "eye_redness"
+      ],
+      "description": "Dị ứng có thể gây ngứa, nổi ban, hắt hơi hoặc chảy nước mắt sau tiếp xúc tác nhân; không phải mọi ban da đều do dị ứng.",
+      "care": "Ghi lại thời điểm và tác nhân nghi ngờ để trao đổi với nhân viên y tế, nhất là khi triệu chứng tái diễn.",
+      "seek": "Sưng môi, lưỡi hoặc họng đột ngột, khó thở, khó nuốt hay ngất cần trợ giúp khẩn cấp.",
+      "url": "https://www.nhs.uk/conditions/allergies/"
+    }
+  ],
+  "reported_conditions": {
+    "covid19": {"name":"COVID‑19","topic":"covid19","aliases":["covid 19","covid19","covid","sars cov 2"],"related":["influenza","common_cold","pharyngitis","bronchitis"]},
+    "influenza": {"name":"Cúm","topic":"influenza","aliases":["cam cum","cum"]},
+    "common_cold": {"name":"Cảm lạnh","topic":"common_cold","aliases":["cam lanh"]},
+    "pharyngitis": {"name":"Viêm họng","topic":"pharyngitis","aliases":["viem hong do virus","viem hong"]},
+    "bronchitis": {"name":"Viêm phế quản","topic":"bronchitis","aliases":["viem phe quan"]},
+    "gastroenteritis": {"name":"Viêm dạ dày–ruột","topic":"digestive","aliases":["viem da day ruot"]},
+    "food_poisoning": {"name":"Ngộ độc thực phẩm","topic":"digestive","aliases":["ngo doc thuc pham"]},
+    "uti": {"name":"Nhiễm khuẩn đường tiết niệu","topic":"uti","aliases":["nhiem khuan duong tiet nieu","nhiem trung duong tiet nieu","viem duong tiet nieu","uti"]},
+    "gerd": {"name":"Trào ngược dạ dày thực quản","topic":"gerd","aliases":["trao nguoc da day thuc quan","trao nguoc da day","gerd"]},
+    "migraine": {"name":"Đau nửa đầu","topic":"migraine","aliases":["migraine"]},
+    "allergy": {"name":"Dị ứng","topic":"allergy","aliases":["di ung"]}
+  },
+  "assessment_rules": [
+    {
+      "id": "fever_with_rash",
+      "family": "systemic",
+      "disease": "fever_rash_concern",
+      "name": "Sốt kèm phát ban cần đánh giá",
+      "required": [
+        "rash",
+        "fever"
+      ],
+      "any": [
+        "high_fever",
+        "cough"
+      ],
+      "supporting": [
+        "itching"
+      ],
+      "priority": true,
+      "assessment": "Sốt kèm phát ban và ho hoặc sốt cao cần được đánh giá cùng nhau. Cần khám để tìm nguyên nhân trước khi quy các dấu hiệu này về một bệnh cụ thể.",
+      "next_step": "Liên hệ cơ sở y tế trong ngày. Hãy báo trước rằng bạn có sốt và phát ban, đặc biệt nếu kèm ho, để được hướng dẫn trước khi đến khám.",
+      "sources": [
+        "https://www.nhs.uk/conditions/measles/",
+        "https://www.nhs.uk/conditions/covid-19/covid-19-symptoms-and-what-to-do/"
+      ]
+    },
+    {
+      "id": "flu_pattern",
+      "family": "respiratory",
+      "disease": "influenza",
+      "name": "Triệu chứng hô hấp giống cúm",
+      "assessment": "Các dấu hiệu hiện có có thể gặp trong cúm, COVID-19 và các bệnh hô hấp khác. Chỉ dựa vào triệu chứng thì chưa phân biệt được cúm với COVID-19.",
+      "required": [
+        "cough"
+      ],
+      "any": [
+        "fever",
+        "high_fever",
+        "chills"
+      ],
+      "supporting": [
+        "muscle_pain",
+        "fatigue",
+        "sore_throat"
+      ]
+    },
+    {
+      "id": "cold_pattern",
+      "family": "respiratory",
+      "disease": "common_cold",
+      "required": [
+        "runny_nose"
+      ],
+      "any": [
+        "sore_throat",
+        "sneezing",
+        "cough"
+      ],
+      "exclude": [
+        "high_fever",
+        "chills"
+      ]
+    },
+    {
+      "id": "throat_pattern",
+      "family": "respiratory",
+      "disease": "pharyngitis",
+      "required": [
+        "sore_throat"
+      ],
+      "any": [
+        "fever",
+        "high_fever",
+        "swollen_lymph"
+      ],
+      "exclude": [
+        "cough",
+        "runny_nose"
+      ]
+    },
+    {
+      "id": "bronchial_pattern",
+      "family": "respiratory",
+      "disease": "bronchitis",
+      "required": [
+        "cough",
+        "phlegm"
+      ],
+      "exclude": [
+        "high_fever",
+        "chills"
+      ]
+    },
+    {
+      "id": "reflux_pattern",
+      "family": "digestive",
+      "disease": "gerd",
+      "required": [
+        "acidity"
+      ],
+      "any": [
+        "cough",
+        "bloating"
+      ],
+      "exclude": [
+        "high_fever",
+        "bloody_stool"
+      ]
+    },
+    {
+      "id": "migraine_pattern",
+      "family": "head",
+      "disease": "migraine",
+      "required": [
+        "headache"
+      ],
+      "any": [
+        "nausea",
+        "vomiting"
+      ],
+      "profile_any": {
+        "headache_side": [
+          "một bên"
+        ],
+        "headache_quality": [
+          "theo nhịp mạch"
+        ]
+      }
+    },
+    {
+      "id": "skin_allergy_pattern",
+      "family": "allergy",
+      "disease": "allergy",
+      "required": [
+        "rash",
+        "itching"
+      ]
+    },
+    {
+      "id": "nasal_allergy_pattern",
+      "family": "allergy",
+      "disease": "allergy",
+      "required": [
+        "sneezing",
+        "itching"
+      ],
+      "any": [
+        "runny_nose",
+        "eye_redness"
+      ]
+    },
+    {
+      "id": "breathing_priority",
+      "family": "respiratory",
+      "disease": "breathing_concern",
+      "name": "Khó thở cần đánh giá",
+      "required": [
+        "shortness_of_breath"
+      ],
+      "supporting": [
+        "cough",
+        "fever",
+        "high_fever"
+      ],
+      "priority": true,
+      "assessment": "Khó thở cần được đánh giá để tìm nguyên nhân và xác định mức độ.",
+      "next_step": "Hãy liên hệ cơ sở y tế để được đánh giá trong ngày. Nếu khó thở nặng, không nói được trọn câu hoặc kèm đau tức ngực, hãy gọi cấp cứu.",
+      "sources": [
+        "https://www.nhs.uk/symptoms/shortness-of-breath/"
+      ]
+    },
+    {
+      "id": "digestive_bleeding_priority",
+      "family": "digestive",
+      "disease": "digestive_concern",
+      "name": "Tiêu chảy ra máu cần đánh giá",
+      "required": [
+        "diarrhea",
+        "bloody_stool"
+      ],
+      "priority": true,
+      "assessment": "Tiêu chảy kèm máu cần được kiểm tra. Cần thêm thông tin và thăm khám để tìm nguyên nhân.",
+      "next_step": "Bạn nên đi khám trong ngày và báo số lần đi ngoài cùng thời điểm bắt đầu.",
+      "sources": [
+        "https://www.nhs.uk/symptoms/diarrhoea-and-vomiting/"
+      ]
+    },
+    {
+      "id": "urinary_priority",
+      "family": "urinary",
+      "supporting": ["frequent_urination"],
+      "disease": "uti",
+      "name": "Nhiễm khuẩn đường tiết niệu",
+      "required": [
+        "burning_urination"
+      ],
+      "any": [
+        "fever",
+        "high_fever",
+        "chills",
+        "vomiting",
+        "flank_pain",
+        "blood_in_urine"
+      ],
+      "priority": true,
+      "assessment": "Các dấu hiệu tiết niệu kèm triệu chứng toàn thân cần được kiểm tra sớm. Nhiễm khuẩn đường tiết niệu, kể cả nhiễm trùng thận, là một khả năng cần bác sĩ đánh giá.",
+      "next_step": "Bạn nên đi khám trong ngày. Hãy báo cả những triệu chứng mới xuất hiện và thời điểm bắt đầu để bác sĩ quyết định có cần xét nghiệm nước tiểu hay kiểm tra nguyên nhân khác.",
+      "sources": [
+        "https://www.nhs.uk/conditions/urinary-tract-infections-utis/",
+        "https://www.nhs.uk/conditions/kidney-infection/"
+      ]
+    },
+    {
+      "id": "urinary",
+      "family": "urinary",
+      "priority_profile": {"pregnant": [true], "sex": ["male"], "abdominal_location": ["bụng dưới", "bụng dưới bên phải"]},
+      "priority_age": 65,
+      "disease": "uti",
+      "name": "Nhiễm khuẩn đường tiết niệu",
+      "required": [
+        "burning_urination",
+        "frequent_urination"
+      ],
+      "assessment": "Tiểu buốt kèm tiểu nhiều gợi ý nhiễm khuẩn đường tiết niệu. Khám và xét nghiệm nước tiểu khi có chỉ định giúp xác định nguyên nhân.",
+      "next_step": "Bạn nên liên hệ cơ sở y tế để được đánh giá. Nếu đang mang thai, là nam giới, từ 65 tuổi trở lên, hoặc có sốt, rét run, đau lưng dưới sườn hay tiểu máu, hãy đi khám trong ngày.",
+      "question": {
+        "symptom": "fever",
+        "text": "Bạn có sốt không? Dữ kiện này giúp xác định có cần đi khám trong ngày."
+      },
+      "sources": [
+        "https://www.nhs.uk/conditions/urinary-tract-infections-utis/"
+      ]
+    },
+    {
+      "id": "digestive",
+      "family": "digestive",
+      "disease": "gastroenteritis",
+      "name": "Viêm dạ dày–ruột cấp",
+      "required": [
+        "diarrhea"
+      ],
+      "any": [
+        "vomiting",
+        "abdominal_pain"
+      ],
+      "assessment": "Tiêu chảy kèm nôn hoặc đau bụng có thể gặp trong viêm dạ dày–ruột cấp. Ngộ độc thực phẩm cũng có thể gây biểu hiện tương tự. Cần thêm bối cảnh để phân biệt nguyên nhân.",
+      "next_step": "Nếu vẫn uống được, hãy uống từng ngụm nhỏ để bù nước. Khám sớm nếu nôn liên tục không giữ được nước, đi ngoài ra máu, có dấu hiệu mất nước hoặc nôn kéo dài quá hai ngày.",
+      "sources": [
+        "https://www.nhs.uk/symptoms/diarrhoea-and-vomiting/"
+      ]
+    }
+  ],
+  "assessment_paths": {
+    "head": {
+      "assessment": "Các dấu hiệu này chưa đặc hiệu cho một bệnh. Nếu choáng khi đứng dậy, cần xem xét tụt huyết áp tư thế; nếu uống ít kèm khát hoặc tiểu ít, cần xem xét thiếu nước. Kiểu đau và thời điểm xuất hiện sẽ giúp phân biệt tiếp.",
+      "care": "Ngồi hoặc nằm nghỉ ở nơi an toàn, đứng dậy chậm, uống nước nếu vẫn uống được. Tránh lái xe hay làm việc trên cao khi còn choáng.",
+      "seek": "Nên khám nếu choáng hoặc đau đầu tái diễn, không giảm, nặng lên hay kèm nôn hoặc thay đổi thị lực. Đau đầu đột ngột dữ dội, ngất, yếu/tê một bên, nói khó hoặc lú lẫn cần được trợ giúp khẩn cấp.",
+      "sources": [
+        "https://www.nhs.uk/symptoms/dizziness/",
+        "https://www.nhs.uk/symptoms/headaches/"
+      ],
+      "questions": [
+        {
+          "field": "duration",
+          "text": "Những biểu hiện này bắt đầu từ khi nào?"
+        },
+        {
+          "field": "headache_side",
+          "text": "Bạn thấy nhói ở một bên, cả đầu hay một vị trí cụ thể nào?"
+        },
+        {
+          "field": "headache_episode",
+          "text": "Mỗi cơn nhói thường kéo dài vài giây, vài phút hay lâu hơn?"
+        },
+        {
+          "field": "impact",
+          "text": "Tình trạng này ảnh hưởng đến ngủ, ăn uống hoặc làm việc của bạn như thế nào?"
+        }
+      ]
+    },
+    "abdominal": {
+      "assessment": "Đau bụng kèm buồn nôn hướng tới nhóm triệu chứng tiêu hóa, nhưng cần biết vị trí và diễn biến đau để phân biệt nguyên nhân. Nếu kèm tiêu chảy hoặc nôn, có thể liên quan một bệnh lý tiêu hóa cấp; nếu kèm đầy bụng hoặc ợ nóng sau ăn, có thể liên quan khó tiêu. Hiện chưa đủ để kết luận một bệnh cụ thể.",
+      "care": "Nghỉ ngơi, ghi lại vị trí và diễn biến cơn đau; nếu buồn nôn, có thể thử uống từng ngụm nhỏ khi vẫn uống được. Tránh tự chọn thuốc điều trị nguyên nhân khi chưa rõ bệnh.",
+      "seek": "Cần khám nếu đau kéo dài, tái diễn hoặc tăng lên; khám sớm nếu đang mang thai hay nôn liên tục không giữ được nước. Đau đột ngột dữ dội, nôn ra máu, phân đen hoặc ngất cần trợ giúp khẩn cấp.",
+      "sources": [
+        "https://www.nhs.uk/symptoms/stomach-ache/",
+        "https://www.nhs.uk/symptoms/feeling-sick-nausea/"
+      ],
+      "questions": [
+        {
+          "field": "abdominal_location",
+          "text": "Bạn có thể mô tả vị trí đau bụng: trên rốn, quanh rốn, bụng dưới hay một vùng khác?"
+        },
+        {
+          "field": "digestive_associated",
+          "text": "Bạn có nôn, tiêu chảy hoặc sốt kèm theo không? Bạn cứ kể những dấu hiệu đang có."
+        },
+        {
+          "field": "abdominal_duration",
+          "text": "Riêng cơn đau bụng bắt đầu từ khi nào?"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,299 @@
+{
+  "influenza": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Cảm cúm",
+      "url": "https://suckhoedoisong.vn/chu-de/cam-cum-505.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "pneumonia": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Viêm phổi",
+      "url": "https://suckhoedoisong.vn/chu-de/viem-phoi-3823.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "pharyngitis": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Viêm họng",
+      "url": "https://suckhoedoisong.vn/chu-de/viem-hong-93.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "bronchitis": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Viêm phế quản",
+      "url": "https://suckhoedoisong.vn/chu-de/viem-phe-quan-137.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "tuberculosis": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Lao phổi",
+      "url": "https://suckhoedoisong.vn/chu-de/lao-phoi-1666.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "bronchial_asthma": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Hen",
+      "url": "https://suckhoedoisong.vn/chu-de/hen-1251.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "food_poisoning": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Ngộ độc thực phẩm",
+      "url": "https://suckhoedoisong.vn/chu-de/ngo-doc-thuc-pham-2077.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "chronic_gastritis": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Viêm loét dạ dày",
+      "url": "https://suckhoedoisong.vn/chu-de/viem-loet-da-day-3722.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "gerd": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Trào ngược dạ dày - thực quản",
+      "url": "https://suckhoedoisong.vn/chu-de/trao-nguoc-da-day-thuc-quan-3256.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "peptic_ulcer": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Loét dạ dày tá tràng",
+      "url": "https://suckhoedoisong.vn/chu-de/loet-da-day-ta-trang-3723.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "hemorrhoids": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Trĩ",
+      "url": "https://suckhoedoisong.vn/chu-de/tri-82.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "typhoid": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Thương hàn",
+      "url": "https://suckhoedoisong.vn/chu-de/thuong-han-3180.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "hepatitis_a": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Viêm gan A",
+      "url": "https://suckhoedoisong.vn/chu-de/viem-gan-a-3677.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "hepatitis_b": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Viêm gan B",
+      "url": "https://suckhoedoisong.vn/chu-de/viem-gan-b-87.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "hepatitis_c": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Viêm gan C",
+      "url": "https://suckhoedoisong.vn/chu-de/viem-gan-c-3679.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "jaundice_general": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Vàng da bệnh lý",
+      "url": "https://suckhoedoisong.vn/chu-de/vang-da-benh-ly-4406.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "heart_attack": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Nhồi máu cơ tim cấp",
+      "url": "https://suckhoedoisong.vn/chu-de/nhoi-mau-co-tim-cap-2229.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "hypertension": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Tăng huyết áp",
+      "url": "https://suckhoedoisong.vn/chu-de/tang-huyet-ap-2969.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "migraine": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Đau nửa đầu",
+      "url": "https://suckhoedoisong.vn/chu-de/dau-nua-dau-980.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "vertigo_bppv": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Chóng mặt kịch phát lành tính",
+      "url": "https://suckhoedoisong.vn/chu-de/chong-mat-kich-phat-lanh-tinh-4473.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "fungal_infection": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Nấm da",
+      "url": "https://suckhoedoisong.vn/chu-de/nam-da-2003.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "chicken_pox": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Thủy đậu",
+      "url": "https://suckhoedoisong.vn/chu-de/thuy-dau-176.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "psoriasis": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Vảy nến",
+      "url": "https://suckhoedoisong.vn/chu-de/vay-nen-3562.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "otitis": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Viêm tai giữa",
+      "url": "https://suckhoedoisong.vn/chu-de/viem-tai-giua-91.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "uti": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Viêm đường tiết niệu",
+      "url": "https://suckhoedoisong.vn/chu-de/viem-duong-tiet-nieu-3674.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "hypoglycemia": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Hạ đường huyết",
+      "url": "https://suckhoedoisong.vn/chu-de/ha-duong-huyet-1215.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "hypothyroidism": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Suy giáp",
+      "url": "https://suckhoedoisong.vn/chu-de/suy-giap-2869.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "arthritis": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Viêm khớp",
+      "url": "https://suckhoedoisong.vn/chu-de/viem-khop-3706.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "osteoarthritis": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Thoái hóa khớp",
+      "url": "https://suckhoedoisong.vn/chu-de/thoai-hoa-khop-3133.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "cervical_spondylosis": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Thoái hóa cột sống cổ",
+      "url": "https://suckhoedoisong.vn/chu-de/thoai-hoa-cot-song-co-3122.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "varicose_veins": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Suy giãn tĩnh mạch",
+      "url": "https://suckhoedoisong.vn/chu-de/suy-gian-tinh-mach-2868.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "malaria": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "Sốt rét",
+      "url": "https://suckhoedoisong.vn/chu-de/sot-ret-2793.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ],
+  "aids": [
+    {
+      "name": "Báo Sức khỏe & Đời sống - Tra cứu bệnh",
+      "topic_name": "HIV - AIDS",
+      "url": "https://suckhoedoisong.vn/chu-de/hiv-aids-1284.htm",
+      "match_score": 1.0,
+      "match_method": "reviewed_exact_alias"
+    }
+  ]
+}

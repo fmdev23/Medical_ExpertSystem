@@ -1,0 +1,134 @@
+{
+  "schema_version": 1,
+  "reviewed_on": "2026-11-07",
+  "stage": "approved_for_implementation",
+  "task": "symptom_based_disease_classification",
+  "demo": "Vietnamese conversational interface; adult scope selected after source-data inspection",
+  "academic_requirements": {
+    "source": "Lecturer Dang Manh Huy clarification in screenshot supplied by the user, reply at 21:09",
+    "recorded_on": "2026-11-05",
+    "minimum_datasets": 3,
+    "minimum_model_families": 5,
+    "datasets_must_remain_separate": true,
+    "all_models_on_each_dataset": true
+  },
+  "models": [
+    {"id": "logistic_regression", "estimator": "sklearn.linear_model.LogisticRegression"},
+    {"id": "bernoulli_nb", "estimator": "sklearn.naive_bayes.BernoulliNB"},
+    {"id": "linear_svm", "estimator": "sklearn.svm.LinearSVC"},
+    {"id": "random_forest", "estimator": "sklearn.ensemble.RandomForestClassifier"},
+    {"id": "mlp", "estimator": "sklearn.neural_network.MLPClassifier"},
+    {"id": "extra_trees", "estimator": "sklearn.ensemble.ExtraTreesClassifier"},
+    {"id": "decision_tree", "estimator": "sklearn.tree.DecisionTreeClassifier"}
+  ],
+  "datasets": [
+    {
+      "id": "ddxplus",
+      "name": "DDXPlus English",
+      "role": "primary_demo",
+      "source_url": "https://github.com/mila-iqia/ddxplus",
+      "download_page": "https://figshare.com/articles/dataset/DDXPlus_Dataset_English_/22687585/2",
+      "paper_url": "https://arxiv.org/abs/2205.09148",
+      "language": "en",
+      "provenance": "synthetic_patients_generated_from_medical_knowledge",
+      "reference_scope": {"approximate_cases": 1300000, "diseases": 49, "evidences": 223},
+      "target_type": "multiclass_pathology",
+      "license_status": "CC-BY-4.0",
+      "release": "English v2, DOI 10.6084/m9.figshare.22687585.v2",
+      "local_patterns": [
+        "data/raw/ddxplus-v2.zip",
+        "data/raw/ddxplus.zip"
+      ],
+      "minimum_expected_files": 1,
+      "input_sha256": {
+        "data/raw/ddxplus-v2.zip": "a46f2a7671223149b85b34c15674a4b985f793b1602a38712243a31d57127e67",
+        "data/raw/ddxplus.zip": "3c7e0235869645d31446f6378304169d67b6bc08eec0585652aaa53cb843b7db"
+      },
+      "split_policy": "Use the official splits and a deterministic reservoir sample of adult cases per label. Remove repeated raw age/sex/evidence groups before constructing partial observations.",
+      "excluded_features": ["PATHOLOGY", "DIFFERENTIAL_DIAGNOSIS", "case_id", "source_filename"],
+      "notes": "English/French/translated variants are one dataset. Use the English v2 archive. Keep age and sex for sampling and grouping only. Demo uses symptom codes mapped to Vietnamese."
+    },
+    {
+      "id": "early_diabetes",
+      "name": "UCI Early Stage Diabetes Risk Prediction",
+      "role": "independent_questionnaire_benchmark",
+      "source_url": "https://archive.ics.uci.edu/dataset/529/early+stage+diabetes+risk+prediction",
+      "download_page": "https://archive.ics.uci.edu/static/public/529/early+stage+diabetes+risk+prediction+dataset.zip",
+      "doi": "10.24432/C5VG8H",
+      "language": "en",
+      "provenance": "Sylhet Diabetes Hospital questionnaire data described by UCI",
+      "reference_scope": {"cases": 520, "features": 16, "classes": 2},
+      "target_type": "binary_diabetes_risk_label",
+      "license_status": "CC-BY-4.0",
+      "local_patterns": ["data/raw/early_diabetes/diabetes_data_upload.csv"],
+      "minimum_expected_files": 1,
+      "mirrors": [
+        "https://github.com/W-ayang/Early-stage-diabetes-risk-prediction/blob/main/diabetes_data_upload.csv",
+        "https://github.com/mhashiq/Early-stage-diabetes-risk-prediction/blob/main/diabetes_data_upload.csv"
+      ],
+      "input_sha256": {
+        "data/raw/early_diabetes/diabetes_data_upload.csv": "fba09cdce359ada29bf87d8def1a7a32d956f793e2176c9fdcf7d004aba2f76e"
+      },
+      "official_input_sha256": {
+        "data/raw/early_diabetes/diabetes_data_upload.csv": "7889d9d0beb7dd1ccc58da99f72763f16afb259b5dbbaa086f8195366ff66137"
+      },
+      "split_policy": "Stratified group cross-validation by identical input features. Choose hyperparameters on a group-disjoint validation subset of each outer training fold.",
+      "excluded_features": ["class", "row_id", "source_filename"],
+      "notes": "Replaces NLICE because dataset usage terms for NLICE remain unresolved. Two mirrors matched all 520 rows after normalizing CSV formatting. This benchmark retains its original risk label and is not used in the chat."
+    },
+    {
+      "id": "acute_inflammations",
+      "name": "UCI Acute Inflammations",
+      "role": "small_urinary_disease_benchmark",
+      "source_url": "https://archive.ics.uci.edu/dataset/184/acute+inflammations",
+      "download_page": "https://archive.ics.uci.edu/static/public/184/acute+inflammations.zip",
+      "doi": "10.24432/C5V59S",
+      "language": "en_documentation_with_structured_values",
+      "provenance": "expert_created_potential_patient_cases_not_confirmed_clinical_cohort",
+      "reference_scope": {"cases": 120, "features": 6, "binary_targets": 2},
+      "target_type": "two_binary_outputs_do_not_force_mutual_exclusivity",
+      "license_status": "CC-BY-4.0",
+      "local_patterns": ["data/raw/acute_inflammations/diagnosis.data", "data/raw/acute_inflammations/diagnosis.names"],
+      "minimum_expected_files": 2,
+      "mirrors": [
+        "https://github.com/jckuri/BladderDataset/blob/master/diagnosis.data",
+        "https://github.com/ivishalanand/Federated-Learning-on-Hospital-Data"
+      ],
+      "input_sha256": {
+        "data/raw/acute_inflammations/diagnosis.data": "6862d26b3bf425012dba13d41a5647b3b4cafed73440639ab7635e3667bee6ec",
+        "data/raw/acute_inflammations/diagnosis.names": "a22d671f93ebc63235896ee55cd442ffed05c0c4b65933df813ed88823a8d2e0"
+      },
+      "official_input_sha256": {
+        "data/raw/acute_inflammations/diagnosis.data": "5d0b61049992b8327aa847f916f3389ec08f74b43dbb3fc5222ac07185d7c88f"
+      },
+      "split_policy": "Audit duplicates first; grouped stratified cross-validation with validation inside training folds. Report variability on this small dataset.",
+      "excluded_features": ["bladder-inflammation", "nephritis", "case_id"],
+      "notes": "Preserve both disease labels and numeric temperature (decimal comma). No Top-3 metric for binary outputs; no claim of broad disease coverage."
+    }
+  ],
+  "shared_protocol": {
+    "random_seed": 42,
+    "preserve_source_cases": true,
+    "split_before_translation_and_augmentation": true,
+    "fit_preprocessing_on_training_only": true,
+    "unmentioned_is_unknown_not_negative": true,
+    "pool_datasets": false,
+    "fit_fresh_model_for_each_pair": true,
+    "separate_label_spaces_and_results_per_dataset": true,
+    "evaluate_full_and_partial_observations_separately": true,
+    "primary_selection_metric": "validation_macro_f1",
+    "baseline": "majority_class_plus_existing_rules_only_on_compatible_labels",
+    "clinical_validation": false
+  },
+  "not_accepted_as_three_independent_datasets": [
+    "train_validation_test_partitions",
+    "English_Vietnamese_and_Mekong_Delta_paraphrases_of_the_same_cases",
+    "assertion_patterns_and_assertion_challenge_as_disease_training_data"
+  ],
+  "vietnamese_candidate_review": {
+    "name": "ViMedical_Disease",
+    "source_url": "https://github.com/PB3002/ViMedical_Disease",
+    "decision": "not_primary_diagnostic_evidence",
+    "reason": "Author describes generated questions from disease articles, not diagnosed patient cases. Repository reuse terms also need clarification before adaptation."
+  }
+}

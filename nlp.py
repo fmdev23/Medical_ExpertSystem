@@ -1,247 +1,9 @@
-"""
-file nlp.py
-=============================================================
-  NLP MODULE
-=============================================================
-"""
-
-import logging
-logger = logging.getLogger(__name__)
-
-
-# ─── SYMPTOM ALIAS MAP ─────────────────────────────────────
-# Maps Kaggle dataset symptom names → NLP normalized codes.
-# Dùng trong engine.py để chuẩn hóa triệu chứng trước khi match.
-SYMPTOM_ALIASES: dict = {
-    # Breathing
-    "breathlessness":               "shortness_of_breath",
-    "congestion":                   "runny_nose",
-    "sinus_pressure":               "headache",
-    "throat_irritation":            "sore_throat",
-    "patches_in_throat":            "sore_throat",
-
-    # GI / Stomach
-    "diarrhoea":                    "diarrhea",
-    "stomach_pain":                 "abdominal_pain",
-    "belly_pain":                   "abdominal_pain",
-    "swelling_of_stomach":          "bloating",
-    "distention_of_abdomen":        "bloating",
-    "passage_of_gases":             "bloating",
-    "indigestion":                  "bloating",
-    "internal_itching":             "itching",
-    "pain_during_bowel_movements":  "constipation",
-    "pain_in_anal_region":          "abdominal_pain",
-    "irritation_in_anus":           "abdominal_pain",
-
-    # Skin / Eyes
-    "yellowish_skin":               "jaundice",
-    "yellowing_of_eyes":            "jaundice",
-    "yellow_urine":                 "dark_urine",
-    "foul_smell_of urine":          "dark_urine",
-    "red_spots_over_body":          "rash",
-    "skin_rash":                    "rash",
-    "nodal_skin_eruptions":         "rash",
-    "dischromic _patches":          "rash",
-    "blister":                      "rash",
-    "red_sore_around_nose":         "rash",
-    "yellow_crust_ooze":            "rash",
-    "redness_of_eyes":              "eye_redness",
-    "watering_from_eyes":           "eye_redness",
-
-    # Urinary
-    "burning_micturition":          "burning_urination",
-    "spotting_ urination":          "burning_urination",
-    "bladder_discomfort":           "burning_urination",
-    "continuous_feel_of_urine":     "frequent_urination",
-    "polyuria":                     "frequent_urination",
-
-    # Heart / Circulation
-    "fast_heart_rate":              "palpitations",
-
-    # Lymph / Glands
-    "swelled_lymph_nodes":          "swollen_lymph",
-
-    # General / Fever
-    "lethargy":                     "fatigue",
-    "malaise":                      "fatigue",
-    "mild_fever":                   "fever",
-    "high_fever":                   "high_fever",
-    "shivering":                    "chills",
-    "dehydration":                  "fatigue",
-    "sunken_eyes":                  "fatigue",
-    "fluid_overload":               "bloating",
-
-    # Musculoskeletal
-    "muscle_weakness":              "muscle_pain",
-    "muscle_wasting":               "muscle_pain",
-    "weakness_in_limbs":            "muscle_pain",
-    "weakness_of_one_body_side":    "muscle_pain",
-    "swelling_joints":              "joint_pain",
-    "movement_stiffness":           "joint_pain",
-    "painful_walking":              "joint_pain",
-    "hip_joint_pain":               "joint_pain",
-    "knee_pain":                    "joint_pain",
-    "loss_of_balance":              "dizziness",
-    "unsteadiness":                 "dizziness",
-    "altered_sensorium":            "headache",
-    "lack_of_concentration":        "headache",
-    "slurred_speech":               "headache",
-    "pain_behind_the_eyes":         "headache",
-    "visual_disturbances":          "blurred_vision",
-
-    # Sputum / Respiratory
-    "phlegm":                       "phlegm",
-    "mucoid_sputum":                "phlegm",
-    "rusty_sputum":                 "phlegm",
-    "blood_in_sputum":              "blood_in_sputum",
-
-    # Metabolic / Hormonal
-    "depression":                   "fatigue",
-    "irritability":                 "anxiety",
-    "puffy_face_and_eyes":          "swollen_legs",
-    "enlarged_thyroid":             "swollen_lymph",
-    "brittle_nails":                "skin_peeling",
-    "swollen_extremeties":          "swollen_legs",
-    "abnormal_menstruation":        "abdominal_pain",
-    "drying_and_tingling_lips":     "fatigue",
-    "toxic_look_(typhos)":          "fatigue",
-    "acute_liver_failure":          "jaundice",
-    "stomach_bleeding":             "bloody_stool",
-    "coma":                         "headache",
-
-    # Pass-through (same name in both)
-    "itching":                      "itching",
-    "vomiting":                     "vomiting",
-    "nausea":                       "nausea",
-    "fatigue":                      "fatigue",
-    "headache":                     "headache",
-    "fever":                        "fever",
-    "cough":                        "cough",
-    "chills":                       "chills",
-    "sweating":                     "sweating",
-    "dizziness":                    "dizziness",
-    "constipation":                 "constipation",
-    "diarrhea":                     "diarrhea",
-    "abdominal_pain":               "abdominal_pain",
-    "back_pain":                    "back_pain",
-    "joint_pain":                   "joint_pain",
-    "muscle_pain":                  "muscle_pain",
-    "chest_pain":                   "chest_pain",
-    "shortness_of_breath":          "shortness_of_breath",
-    "runny_nose":                   "runny_nose",
-    "sneezing":                     "sneezing",
-    "sore_throat":                  "sore_throat",
-    "rash":                         "rash",
-    "eye_redness":                  "eye_redness",
-    "swollen_lymph":                "swollen_lymph",
-    "loss_of_taste":                "loss_of_taste",
-    "loss_of_smell":                "loss_of_smell",
-    "frequent_urination":           "frequent_urination",
-    "burning_urination":            "burning_urination",
-    "palpitations":                 "palpitations",
-    "ear_pain":                     "ear_pain",
-    "dark_urine":                   "dark_urine",
-    "loss_of_appetite":             "loss_of_appetite",
-    "jaundice":                     "jaundice",
-    "bloating":                     "bloating",
-    "anxiety":                      "anxiety",
-    "weight_loss":                  "weight_loss",
-    "weight_gain":                  "weight_gain",
-    "cold_hands_and_feets":         "cold_hands_and_feets",
-    "mood_swings":                  "mood_swings",
-    "restlessness":                 "restlessness",
-    "blurred_vision":               "blurred_vision",
-    "obesity":                      "obesity",
-    "excessive_hunger":             "excessive_hunger",
-    "skin_pimples":                 "skin_pimples",
-    "bloody_stool":                 "bloody_stool",
-    "skin_peeling":                 "skin_peeling",
-    "swollen_legs":                 "swollen_legs",
-    "neck_pain":                    "neck_pain",
-    "stiff_neck":                   "stiff_neck",
-    "acidity":                      "acidity",
-    "ulcers_on_tongue":             "ulcers_on_tongue",
-    "spinning_movements":           "spinning_movements",
-    "irregular_sugar_level":        "irregular_sugar_level",
-    "phlegm":                       "phlegm",
-    "blood_in_sputum":              "blood_in_sputum",
-    "family_history":               "family_history",
-    "history_of_alcohol_consumption": "history_alcohol",
-    "extra_marital_contacts":       "history_contacts",
-    "receiving_blood_transfusion":  "history_blood",
-    "receiving_unsterile_injections": "history_blood",
-    "pus_filled_pimples":           "skin_pimples",
-    "blackheads":                   "skin_pimples",
-    "scurring":                     "skin_pimples",
-    "small_dents_in_nails":         "skin_peeling",
-    "inflammatory_nails":           "skin_peeling",
-    "silver_like_dusting":          "skin_peeling",
-    "skin_peeling":                 "skin_peeling",
-    "cramps":                       "muscle_pain",
-    "bruising":                     "swollen_legs",
-    "swollen_legs":                 "swollen_legs",
-    "swollen_blood_vessels":        "swollen_legs",
-    "prominent_veins_on_calf":      "swollen_legs",
-    "obesity":                      "obesity",
-    "irregular_sugar_level":        "irregular_sugar_level",
-    "increased_appetite":           "excessive_hunger",
-    "continuous_sneezing":          "sneezing",
-}
-
-
-def normalize_symptom(symptom: str) -> str:
-    """Chuẩn hóa tên triệu chứng từ Kaggle → NLP code."""
-    s = symptom.strip()
-    return SYMPTOM_ALIASES.get(s, s)
-
-
-def normalize_symptom_list(symptoms: list) -> list:
-    """Chuẩn hóa danh sách triệu chứng, loại bỏ trùng lặp."""
-    seen = set()
-    result = []
-    for s in symptoms:
-        ns = normalize_symptom(s)
-        if ns not in seen:
-            seen.add(ns)
-            result.append(ns)
-    return result
-
-
-# ─── NLP HYBRID (giữ nguyên) ──────────────────────
-
-def extract_symptoms_hybrid(text: str) -> dict:
-    return extract_symptoms_with_context(text)
-
-
-# =============================================================
-#  ORIGINAL nlp.py
-# =============================================================
-
+"""Extract normalized symptoms and their assertion state from Vietnamese text."""
 import re
-from typing import List, Dict, Tuple
+from collections import Counter, defaultdict
 from functools import lru_cache
+from typing import Dict, List
 
-
-# ─── NEGATION CONFIGURATION ───────────────────────────────
-
-NEGATION_PHRASES = [
-    "không còn bị", "không còn có", "không còn thấy",
-    "không bị", "không có", "không thấy", "không hề",
-    "chưa bị", "chưa có", "chưa thấy",
-    "không", "chưa",
-    "no ", "not ", "don't have", "without",
-]
-
-NEGATION_SCOPE_CHARS = 35
-
-NEGATION_BREAKERS = [
-    "nhưng", "mà có", " và ", " còn ", " mà ",
-    "ngoài ra", "tuy nhiên", "thêm vào đó", "bên cạnh đó",
-    ",", ";", ".", "!"
-]
-
-
-# ─── INTENSITY CONFIGURATION ──────────────────────────────
 
 INTENSITY_MODIFIERS: Dict[str, float] = {
     "rất nhẹ":    0.40,
@@ -266,32 +28,6 @@ INTENSITY_MODIFIERS: Dict[str, float] = {
     "nhiều":      1.05,
 }
 
-MODIFIER_WINDOW = 18
-
-
-# ─── COMPOUND DISEASE → SYMPTOM CHAINS ───────────────────
-
-DISEASE_INFERENCE_CHAINS: Dict[str, List[str]] = {
-    "sốt xuất huyết":  ["high_fever", "fever", "muscle_pain", "headache", "rash"],
-    "cúm":             ["fever", "cough", "muscle_pain", "fatigue"],
-    "cảm lạnh":        ["runny_nose", "sneezing", "sore_throat"],
-    "covid":           ["fever", "loss_of_taste", "loss_of_smell", "cough"],
-    "viêm phổi":       ["fever", "cough", "shortness_of_breath"],
-    "dị ứng":          ["itching", "rash", "sneezing"],
-    "ngộ độc":         ["nausea", "vomiting", "abdominal_pain", "diarrhea"],
-    "tiêu chảy":       ["diarrhea", "abdominal_pain"],
-    "viêm gan":        ["jaundice", "fatigue", "dark_urine", "loss_of_appetite"],
-    "dengue":          ["high_fever", "fever", "muscle_pain", "joint_pain"],
-    "thủy đậu":        ["rash", "fever", "itching", "fatigue"],
-    "sốt rét":         ["high_fever", "chills", "sweating", "headache", "muscle_pain"],
-    "viêm dạ dày":     ["abdominal_pain", "nausea", "bloating", "loss_of_appetite"],
-    "huyết áp cao":    ["headache", "dizziness", "palpitations"],
-    "hạ đường huyết":  ["sweating", "dizziness", "fatigue", "anxiety"],
-}
-
-
-# ─── SYMPTOM KEYWORD DICTIONARY ──────────
-
 SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
 
     # ── HÔ HẤP ────────────────────────────────────────────
@@ -315,7 +51,7 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
         "hay ho", "ho", "cough", "coughing", "dry cough", "wet cough",
     ],
     "phlegm": [
-        "có đờm", "đờm nhiều", "khạc đờm", "khạc nhổ",
+        "có đờm", "đờm nhiều", "khạc đờm", "khạc nhổ", "có đàm", "khạc đàm",
         "đờm xanh", "đờm vàng", "đờm có máu", "đờm gỉ sét",
         "phlegm", "sputum", "mucus in throat",
     ],
@@ -332,7 +68,7 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
     "sore_throat": [
         "đau rát họng", "nuốt rất đau", "đau khi nuốt",
         "nuốt khó", "họng rát", "đau họng nhiều",
-        "đau họng", "viêm họng", "họng đau", "rát họng",
+        "đau họng", "viêm họng", "họng đau", "rát họng", "rát cổ họng", "cổ họng rát",
         "sore throat", "throat pain", "pharyngitis",
     ],
     "sneezing": [
@@ -341,7 +77,7 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
         "sneezing", "sneeze",
     ],
     "shortness_of_breath": [
-        "thở không ra hơi", "thở không được",
+        "thở không ra hơi", "thở không được", "thở không nổi", "không thở nổi", "không thở được",
         "hụt hơi nhiều", "khó thở nhiều",
         "khó thở", "thở khó", "hụt hơi", "thở nặng", "thở gấp",
         "shortness of breath", "breathing difficulty", "dyspnea",
@@ -351,6 +87,7 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
     "chest_pain": [
         "đau tức vùng ngực", "tức nặng ngực",
         "đau vùng ngực", "tức ngực nhiều",
+        "nhói ngực", "ngực nhói", "nhói ở ngực", "nhói ở tim", "nhói vùng tim",
         "đau ngực", "tức ngực", "ngực đau", "ngực tức", "đau tim",
         "chest pain", "chest tightness", "chest pressure",
     ],
@@ -364,7 +101,7 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
     # ── TIÊU HÓA ──────────────────────────────────────────
     "nausea": [
         "cảm giác buồn nôn", "buồn nôn nhiều",
-        "muốn nôn", "nôn nao", "buồn nôn",
+        "muốn nôn", "nôn nao", "buồn nôn", "mắc ói", "muốn ói", "buồn ói", "lợm giọng",
         "nausea", "nauseated", "feel like vomiting",
     ],
     "vomiting": [
@@ -387,12 +124,12 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
         "abdominal pain", "stomach ache", "stomach pain", "belly pain",
     ],
     "bloating": [
-        "bụng đầy hơi", "chướng bụng", "đầy bụng",
+        "bụng đầy hơi", "chướng bụng", "bụng chướng", "đầy bụng",
         "khó tiêu", "ợ hơi", "đầy hơi",
         "bloating", "flatulence", "indigestion",
     ],
     "acidity": [
-        "ợ chua", "nóng rát thượng vị", "trào ngược",
+        "ợ chua", "ợ nóng", "nóng rát thượng vị", "trào ngược",
         "chua miệng", "rát thực quản", "acid dạ dày",
         "nóng ruột", "heartburn", "acid reflux", "acidity",
     ],
@@ -438,7 +175,7 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
     ],
     "dizziness": [
         "choáng váng nhiều", "hoa mắt chóng mặt",
-        "chóng mặt", "hoa mắt", "xoay xở", "choáng váng",
+        "chóng mặt", "hoa mắt", "xây xẩm", "choáng váng",
         "dizziness", "vertigo", "lightheadedness",
     ],
     "spinning_movements": [
@@ -462,7 +199,7 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
     ],
     "chills": [
         "lạnh run người", "ớn lạnh nhiều",
-        "ớn lạnh", "lạnh run", "rùng mình", "lạnh người",
+        "ớn lạnh", "lạnh run", "rùng mình", "lạnh người", "rét run",
         "chills", "shivering", "rigors",
     ],
     "sweating": [
@@ -513,6 +250,7 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
         "đau nhức toàn thân", "đau nhức khắp người",
         "đau cơ nhiều", "nhức mỏi toàn thân",
         "đau cơ", "nhức mỏi", "đau nhức người", "đau bắp",
+        "ê mình ê mẩy", "ê ẩm cả người", "người ê ẩm", "người tui ê ẩm",
         "muscle pain", "body ache", "myalgia",
     ],
     "joint_pain": [
@@ -600,13 +338,15 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
     # ── TIỂU TIỆN ─────────────────────────────────────────
     "frequent_urination": [
         "đi tiểu liên tục", "đi tiểu rất nhiều",
-        "tiểu thường xuyên", "hay đi tiểu", "đi tiểu nhiều",
+        "tiểu thường xuyên", "hay đi tiểu", "đi tiểu nhiều", "đi tiểu hoài",
         "tiểu nhiều",
         "frequent urination", "polyuria",
     ],
+    "flank_pain": ["đau lưng dưới sườn", "đau hông lưng", "đau vùng hông lưng"],
+    "blood_in_urine": ["tiểu ra máu", "đái ra máu", "nước tiểu có máu"],
     "burning_urination": [
         "tiểu buốt đau", "đau buốt khi tiểu",
-        "tiểu buốt", "đau khi tiểu", "tiểu đau", "buốt khi đi tiểu",
+        "tiểu buốt", "đau khi tiểu", "tiểu đau", "buốt khi đi tiểu", "đi tiểu thấy rát", "đái buốt",
         "burning urination", "painful urination", "dysuria",
     ],
 
@@ -653,7 +393,7 @@ SYMPTOM_DISPLAY: Dict[str, str] = {
     "cough":               "Ho",
     "phlegm":              "Có đờm",
     "blood_in_sputum":     "Ho ra máu",
-    "runny_nose":          "Sổ mũi",
+    "runny_nose":          "Sổ mũi / nghẹt mũi",
     "sore_throat":         "Đau họng",
     "sneezing":            "Hắt hơi",
     "shortness_of_breath": "Khó thở",
@@ -713,6 +453,8 @@ SYMPTOM_DISPLAY: Dict[str, str] = {
     # Tiểu tiện
     "frequent_urination":  "Tiểu nhiều / thường xuyên",
     "burning_urination":   "Tiểu buốt / đau",
+    "flank_pain":          "Đau hông lưng",
+    "blood_in_urine":      "Tiểu ra máu",
     # Chuyển hóa
     "excessive_hunger":    "Đói nhiều / thèm ăn",
     "irregular_sugar_level": "Đường huyết bất thường",
@@ -724,21 +466,6 @@ SYMPTOM_DISPLAY: Dict[str, str] = {
 }
 
 
-# ─── INDEX BUILDING ─────────────────────────────────────────
-
-def _build_sorted_index() -> List[Tuple[str, str]]:
-    pairs: List[Tuple[str, str]] = []
-    for code, keywords in SYMPTOM_KEYWORDS_RAW.items():
-        for kw in keywords:
-            pairs.append((kw.lower(), code))
-    pairs.sort(key=lambda x: len(x[0]), reverse=True)
-    return pairs
-
-_SORTED_INDEX: List[Tuple[str, str]] = _build_sorted_index()
-
-
-# ─── CORE NLP FUNCTIONS ────────────────────────────────────
-
 def normalize_text(text: str) -> str:
     text = text.lower().strip()
     text = re.sub(r"\s+", " ", text)
@@ -747,95 +474,249 @@ def normalize_text(text: str) -> str:
     return text
 
 
-def _find_negation_spans(text: str) -> List[Tuple[int, int]]:
-    spans: List[Tuple[int, int]] = []
-    sorted_negations = sorted(NEGATION_PHRASES, key=len, reverse=True)
-    i = 0
-    while i < len(text):
-        matched_neg = None
-        for neg in sorted_negations:
-            if text[i:i + len(neg)] == neg:
-                matched_neg = neg
-                break
-        if matched_neg:
-            neg_start = i
-            scope_start = i + len(matched_neg)
-            scope_end = min(scope_start + NEGATION_SCOPE_CHARS, len(text))
-            earliest_break = scope_end
-            segment = text[scope_start:scope_end]
-            for breaker in NEGATION_BREAKERS:
-                idx = segment.find(breaker)
-                if idx != -1:
-                    earliest_break = min(earliest_break, scope_start + idx)
-            spans.append((neg_start, earliest_break))
-            i = scope_start
-        else:
-            i += 1
-    return spans
+def fold_text(text: str) -> str:
+    """Accent-insensitive search key, never a replacement for the original quote."""
+    import unicodedata
+    text = unicodedata.normalize("NFD", text.lower().replace("đ", "d"))
+    return "".join(c for c in text if unicodedata.category(c) != "Mn")
 
 
-def _is_in_negation_span(pos: int, spans: List[Tuple[int, int]]) -> bool:
-    return any(start <= pos < end for start, end in spans)
+def fold_assertions(text: str) -> str:
+    text = re.sub(r"\b(?:hông|hổng|hok|hem)\b", "không", text, flags=re.I)
+    text = re.sub(r"\bđâu có\b", "không có", text, flags=re.I)
+    return re.sub(r"\bhong (?=co\b|bi\b|mac\b|con\b|ro\b|biet\b|chac\b)", "khong ", fold_text(text))
 
 
-def _get_intensity(text: str, kw_start: int) -> float:
-    window_start = max(0, kw_start - MODIFIER_WINDOW)
-    window_text = text[window_start:kw_start]
-    for modifier, factor in sorted(
-        INTENSITY_MODIFIERS.items(), key=lambda x: len(x[0]), reverse=True
-    ):
-        if modifier in window_text:
-            return factor
-    return 1.0
+OTHER_PERSON = re.compile(
+    r"\b(?:(?:me|ma|bo|ba|bà|con|ban|anh|chi|em) (?:toi|tui|minh)|"
+    r"nguoi nha|anh ay|co ay|ong ay|ba ay|bà ay|benh nhan)\b"
+)
+SELF_AT_START = re.compile(
+    r"^\s*(?:(?:con|rieng|nhung|ma|cho|chu|hien tai|bay gio|gio|ve phan)\s+)*"
+    r"(?:toi|tui|minh|em)\b"
+)
 
 
-def extract_symptoms_with_context(text: str) -> Dict:
+def subject_text(text):
+    # Keep the distinction between "ba" and "bà" when grouping reports.
+    clean = re.sub(r"\b(?:mà|bộ|còn)\b", ", ", " ".join(text.lower().split()))
+    return "".join(part if part == "bà" else fold_text(part) for part in re.split(r"(\bbà\b)", clean))
+
+
+def split_subject_reports(text):
+    """Keep explicit first-person clauses separate from other people's reports."""
+    if not OTHER_PERSON.search(subject_text(text)):
+        return text, []
+    own, others, active = [], {}, None
+    clauses = re.split(r"(?<=[.!?;])\s+|(?<=,)(?!\d)\s*|\s+(?=(?:còn|riêng|nhưng|mà|chớ)\s+)", text, flags=re.I)
+    for index, clause in enumerate(clauses):
+        if subject := OTHER_PERSON.search(subject_text(clause)):
+            person = subject[0]
+            key = (person, index) if person in {"nguoi nha", "benh nhan"} else person
+            active = others.setdefault(key, [])
+        elif SELF_AT_START.match(fold_text(clause)):
+            active = own
+        if active is not None and clause.strip():
+            active.append(clause)
+    return " ".join(own), [" ".join(report) for report in others.values()]
+
+
+def measured_temperature(text):
+    """Read a reported body temperature in Celsius without inferring a symptom."""
+    reported = re.sub(r",\s*còn\s+(?=(?:tôi|tui|mình|em)\b)", "; ", text, flags=re.I)
+    folded = fold_text(reported)
+    readings = re.compile(
+        r"\b(?:nhiet do(?: co the)?(?: do duoc)?(?: la)?|than nhiet(?: la)?|do(?: lai| duoc)?|sot(?: toi| den)?)"
+        r"\s+(\d{2})(?:[.,](\d{1,2}))?\s*(?:°\s*c\b|do(?:\s+(?:c\b|(\d)\b))?)(?!\w|\s*(?:f|fahrenheit)\b)"
+    )
+    temperature = None
+    # Keep decimal separators and allow a real measurement after a contrast.
+    clauses = re.split(r"(?<!\d)\.|\.(?!\d)|[!?;]|\bnhung\b", folded)
+    for clause in clauses:
+        actual = re.split(r"\b(?:neu|gia su|vi du|chang han)\b", clause, maxsplit=1)[0]
+        for reading in readings.finditer(actual):
+            if re.search(r"\b(?:khong|chua)(?: the)?\s*$", actual[:reading.start()]):
+                continue
+            value = float(reading[1] + "." + (reading[2] or reading[3] or "0"))
+            if 20 <= value <= 50:
+                temperature = value
+    return temperature
+
+
+def format_temperature(temperature):
+    return f"{temperature:g}".replace(".", ",") + " °C"
+
+
+_NON_SPECIFIC_WORDS = frozenset(
+    "anh bà bạn bị cả cái cao các cảm còn cứ có của đã đang đau đây được gì hoặc hết khi không lắm "
+    "lần luôn mình mỗi mấy người nhiều như những nữa nước rất rõ sau thấy theo thì tôi trong tui từng và với vùng".split()
+)
+_WORD = re.compile(r"[^\W\d_]+")
+
+
+def _vietnamese_words(text):
+    return set(_WORD.findall(text.casefold())) - _NON_SPECIFIC_WORDS
+
+
+@lru_cache(maxsize=1)
+def _symptom_word_index():
+    index = defaultdict(set)
+    for code, label in SYMPTOM_DISPLAY.items():
+        counts = Counter(word for phrase in SYMPTOM_KEYWORDS_RAW.get(code, ()) for word in _vietnamese_words(phrase))
+        terms = _vietnamese_words(label) | {word for word, count in counts.items() if count >= 2}
+        for term in terms:
+            index[term].add(code)
+    return index
+
+
+def symptom_language_candidates(text, known=()):
+    """Collect symptom codes and a literal cue for each from the current report."""
+    index = _symptom_word_index()
+    scores = Counter()
+    evidence = {}
+    excluded = set(known)
+    original_words = {word.casefold(): word for word in _WORD.findall(text)}
+    # Preserve accents here. For example, “họng” and “hông” are different cues.
+    for word, original in original_words.items():
+        codes = index.get(word, ())
+        for code in codes:
+            if code not in excluded:
+                scores[code] += 1 / len(codes)
+                evidence.setdefault(code, original)
+    minimum = max(0.25, max(scores.values(), default=0) * 0.6)
+    ranked = sorted(scores.items(), key=lambda pair: (-pair[1], pair[0]))
+    return {code: evidence[code] for code, score in ranked[:8] if score >= minimum}
+
+
+@lru_cache(maxsize=1)
+def _context_patterns():
+    patterns = []
+    for code, keywords in SYMPTOM_KEYWORDS_RAW.items():
+        for key in dict.fromkeys(fold_text(word) for word in keywords):
+            patterns.append((code, key, re.compile(rf"(?<!\w){re.escape(key)}(?!\w)")))
+    return patterns
+
+
+def assertion_clauses(folded):
+    """Retain negation across a coordinated list and skip hypothetical sentences."""
+    reset = r"\s*(?:toi|tui|minh|em|dang|van|chi|co|bi)\b"
+    negative = (r"\s*(?:(?:toi|tui|minh|em)\s+)?"
+                r"(khong(?: con| co| bi)?|chua(?: ro| biet)?|chang|da het|het|da khoi)\b")
+    boundaries = r"\b(?:nhung|ma|(?:cho|chu)(?=\s+khong\b)|hien tai|hien|bay gio|sau do|(?<!khong )con)\b"
+    quoted_term = r"\b(?:doc|nghe|thay) (?:(?:tren mang|tren bao|trong bai(?: viet)?) )?(?:thay )?(?:chu|cum tu|thuat ngu)\b"
+    for sentence in re.split(r"[;.!?]", folded):
+        current = re.split(r"\b(?:neu|gia su)\b", sentence, maxsplit=1)[0]
+        for segment in re.split(r"," + "|" + boundaries, current):
+            inherited = ""
+            for clause in re.split(r"\bva\b", segment):
+                if re.search(quoted_term, clause):
+                    inherited = ""
+                    continue
+                cue = re.match(negative, clause)
+                uncertain_cause = re.search(r"\b(?:khong|chua|chang) (?:biet|ro) (?:tai sao|vi sao|nguyen nhan|sao)\b", clause)
+                if cue and not uncertain_cause:
+                    inherited = cue[1]
+                elif inherited and not re.match(reset, clause) and not uncertain_cause:
+                    clause = inherited + " " + clause
+                else:
+                    inherited = ""
+                yield clause
+
+
+def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = False, excluded_terms=()) -> Dict:
+    """Extract explicit mentions and use the latest clause for each symptom.
+
+    This deterministic baseline is deliberately conservative about hypothetical
+    statements and other people. It does not infer symptoms from disease names.
+    """
     norm = normalize_text(text)
-    neg_spans = _find_negation_spans(norm)
-
-    confirmed: List[str] = []
-    denied:    List[str] = []
-    intensities: Dict[str, float] = {}
-
-    for disease_phrase, inferred_symptoms in DISEASE_INFERENCE_CHAINS.items():
-        pos = norm.find(disease_phrase)
-        if pos != -1:
-            if _is_in_negation_span(pos, neg_spans):
-                for s in inferred_symptoms:
-                    if s not in denied:
-                        denied.append(s)
-            else:
-                for s in inferred_symptoms:
-                    if s not in confirmed:
-                        confirmed.append(s)
-                        intensities[s] = intensities.get(s, 1.0)
-
-    for kw, code in _SORTED_INDEX:
-        pos = norm.find(kw)
-        if pos == -1:
+    # Keep the body part and sign adjacent in ordinary possessive phrases.
+    norm = re.sub(r"\b(mũi|họng|lưng|mắt|tai) (?:tôi|tui|mình) (?:bị )?(?=chảy nước\b|đau\b|đỏ\b|rát\b)", r"\1 ", norm)
+    # Keep "nó" distinct from the English negation "no".
+    folded = "".join(part if part == "nó" else fold_assertions(part)
+                     for part in re.split(r"(\bnó\b)", norm))
+    folded = re.sub(r"\b(?:khong chi|chang nhung)\s+", "", folded)
+    empty = {"confirmed": [], "denied": [], "resolved": [], "unknown": [], "intensities": {}, "mentions": []}
+    if not allow_other_subject and OTHER_PERSON.search(subject_text(norm)):
+        return {**empty, "needs_subject_confirmation": True,
+                "subject_symptoms": extract_symptoms_with_context(text, allow_other_subject=True, excluded_terms=excluded_terms)}
+    by_code = {}
+    for clause in assertion_clauses(folded):
+        if not clause.strip():
             continue
-        if _is_in_negation_span(pos, neg_spans):
-            if code not in denied:
-                denied.append(code)
+        if re.search(r"\b(?:muon hoi|hoi ve|la gi|trieu chung cua|gia su|neu|gia dinh)\b", clause):
+            continue
+        clause = re.split(r"\b(?:co phai|co the bi|bi (?:benh|binh) gi)\b", clause, maxsplit=1)[0]
+        candidates = []
+        for code, key, pattern in _context_patterns():
+            if key in excluded_terms:
+                continue
+            for match in pattern.finditer(clause):
+                candidates.append((match.start(), match.end(), code, key))
+        # Pain descriptions may name the head after a quality/location phrase.
+        # Restrict the intervening words so chest/finger pain is not mapped here.
+        head_pattern=(r"(?<!\w)(?:dau|nhuc|nhoi)(?:\s+(?:nhe|am|i|buot|tung|con|du|doi|nua|ca|hai|mot|ben|phia|sau|truoc)){0,4}"
+                      r"\s+(?:o\s+)?(?:vung\s+)?(?:dau(?!\s+(?:ngon|goi|nguc))|tran|thai duong)(?!\w)")
+        for match in re.finditer(head_pattern,clause):
+            candidates.append((match.start(),match.end(),"headache",match[0]))
+        if not candidates and re.search(r"\b(?:thay|cam giac|nuot|dau|nhuc|nhoi)\b", clause):
+            empty["unparsed_complaint"] = True
+        candidates.sort(key=lambda item: (-(item[1]-item[0]), item[0], item[2]))
+        accepted = []
+        for begin, finish, code, key in candidates:
+            overlap = [m for m in accepted if begin < m[1] and finish > m[0]]
+            compatible = code in {"fever", "high_fever", "cough", "blood_in_sputum", "phlegm"}
+            if overlap and not (compatible and all(m[2] in {"fever", "high_fever", "cough", "blood_in_sputum", "phlegm"} for m in overlap)):
+                continue
+            accepted.append((begin, finish, code, key))
+        accepted = [m for m in accepted if not (m[2] == "fever" and any(other[2] == "high_fever" and m[0] < other[1] and m[1] > other[0] for other in accepted))]
+        accepted.sort()
+        for index, (begin, finish, code, key) in enumerate(accepted):
+            prefix = clause[:begin]
+            suffix = clause[finish:accepted[index + 1][0]] if index + 1 < len(accepted) else clause[finish:]
+            state = "present"
+            uncertainty = re.sub(r"\b(?:khong|chang|chua) (?:ro|biet)\s+(?:tai sao|vi sao|nguyen nhan|sao)\b", "", prefix)
+            uncertainty = re.sub(r"\b(?:o chua|chua mieng)\b", "", uncertainty)
+            question_about_sign = (re.search(r"\bco\s*$", prefix)
+                                   and re.fullmatch(r"\s+khong(?: (?:ta|vay))?\s*", suffix))
+            if question_about_sign or re.search(r"\b(?:khong ro|chua ro|khong chac|khong biet|chua biet|chang ro|chang chac|chang biet|co le|hinh nhu)\b", uncertainty):
+                state = "unknown"
+            elif (re.search(r"\b(?:da het|het|khong con|da khoi)\b", prefix)
+                  or re.match(r"\s+(?:da het|het roi|dut roi|khoi roi)\b", suffix)):
+                state = "resolved"
+            elif re.search(r"\b(?:truoc day|hom qua)\b", prefix) and not re.search(r"\btu (?:bua )?(?:hom qua|truoc)\b", prefix):
+                state = "unknown"
+            elif (re.search(r"\b(?:khong|chang|chua|no|not|without)\b", uncertainty)
+                  or re.fullmatch(r"\s+(?:la|thi) (?:khong|chua) co(?: (?:nghen|nhe|nha|dau))?\s*", suffix)):
+                state = "absent"
+            # A keyword can itself encode a positive complaint, e.g. constipation.
+            if state != "unknown" and key.startswith(("khong di ngoai", "khong muon an", "khong them an", "khong ngu", "khong cam nhan", "khong ngui")):
+                state = "present" if not re.search(r"\bkhong\b", prefix) else "absent"
+            intensity = 1.0
+            window = clause[max(0, begin-18):min(len(clause),finish+16)]
+            for modifier, factor in sorted(INTENSITY_MODIFIERS.items(), key=lambda x: -len(x[0])):
+                if re.search(rf"(?<!\w){re.escape(fold_text(modifier))}(?!\w)", window):
+                    intensity = factor
+                    break
+            if code == "shortness_of_breath" and key in {"tho khong noi", "tho khong duoc", "tho khong ra hoi", "khong tho noi", "khong tho duoc"}:
+                intensity = max(intensity, 1.2)
+            by_code[code] = {"code": code, "state": state, "intensity": intensity, "evidence": clause.strip(),
+                             "context": clause[:begin] + " [SYM] " + clause[finish:]}
+    # Fever levels refer to one observation; a newer general denial also clears high fever.
+    if "high_fever" in by_code and by_code["high_fever"]["state"] == "present" and "fever" not in by_code:
+        by_code["fever"] = {**by_code["high_fever"], "code": "fever"}
+    result = {**empty, "mentions": list(by_code.values())}
+    for code, mention in by_code.items():
+        if mention["state"] == "present":
+            result["confirmed"].append(code)
+            result["intensities"][code] = mention["intensity"]
+        elif mention["state"] == "absent":
+            result["denied"].append(code)
+        elif mention["state"] == "resolved":
+            result["resolved"].append(code)
         else:
-            if code not in confirmed:
-                confirmed.append(code)
-                intensity = _get_intensity(norm, pos)
-                intensities[code] = intensity
-
-    if "high_fever" in confirmed and "fever" not in confirmed:
-        confirmed.append("fever")
-        intensities["fever"] = intensities.get("high_fever", 1.0)
-
-    for s in denied[:]:
-        if s in confirmed:
-            denied.remove(s)
-
-    return {
-        "confirmed":   confirmed,
-        "denied":      denied,
-        "intensities": intensities,
-    }
+            result["unknown"].append(code)
+    return result
 
 
 def extract_symptoms(text: str) -> List[str]:
@@ -849,10 +730,3 @@ def symptoms_to_vietnamese(symptoms: List[str]) -> List[str]:
 
 def get_all_symptom_codes() -> List[str]:
     return list(SYMPTOM_KEYWORDS_RAW.keys())
-
-
-def describe_negations(denied: List[str]) -> str:
-    if not denied:
-        return ""
-    display = symptoms_to_vietnamese(denied)
-    return f"(Đã ghi nhận bạn không có: {', '.join(display)})"

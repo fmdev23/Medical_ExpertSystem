@@ -6,7 +6,7 @@ file engine.py
 """
 
 from typing import List, Dict, Any, Optional
-from nlp import symptoms_to_vietnamese
+from knowledge_base import get_sources_for_rule
 
 # ─── LOAD VÀ MERGE RULES ─────────────────────────────────
 
@@ -33,6 +33,12 @@ def get_all_rules() -> List[Dict]:
 
 
 # ─── THRESHOLDS & PARAMS ──────────────────────────────────
+# Ten common adult research groups; legacy inventory remains available as baseline.
+DEMO_DISEASES = (
+    "influenza", "common_cold", "pharyngitis", "bronchitis", "gastroenteritis",
+    "food_poisoning", "gerd", "migraine", "allergy", "uti",
+)
+
 CONFIDENCE_THRESHOLD = 0.38
 UNCERTAINTY_GAP      = 0.12
 MAX_RESULTS          = 3
@@ -113,7 +119,7 @@ def _check_rule(
 
     base  = rule.get("confidence", 0.85)
     final = base * (0.45 + 0.55 * match_score)
-    final += count_bonus + mandatory_bonus + intensity_bonus + mention_bonus
+    final += count_bonus + mandatory_bonus + intensity_bonus
     final -= soft_penalty
     final  = round(min(max(final, 0.0), 0.97), 3)
 
@@ -127,6 +133,8 @@ def _check_rule(
         "disease":         rule["disease"],
         "name_vi":         rule["name_vi"],
         "confidence":      final,
+        "score_type":      "rule_match",
+        "review_status":   "research_unvalidated",
         "explain":         rule.get("explain", ""),
         "advice":          rule.get("advice", ""),
         "severity":        rule.get("severity", "medium"),
@@ -139,6 +147,7 @@ def _check_rule(
         "mandatory_bonus": round(mandatory_bonus, 3),
         "missing_all":     missing_all,
         "soft_penalty":    round(soft_penalty, 3),
+        "sources":         get_sources_for_rule(rule["disease"]),
     }
 
 
@@ -165,162 +174,48 @@ def run_inference(
     denied_symptoms: Optional[List[str]] = None,
     intensities:     Optional[Dict[str, float]] = None,
     mention_counts:  Optional[Dict[str, int]] = None,
+    disease_scope: Optional[List[str]] = None,
+    profile: Optional[Dict] = None,
 ) -> Dict[str, Any]:
 
     if not symptoms:
-        return {"results": [], "uncertain": False, "gap": 1.0}
+        return {"results": [], "uncertain": True, "gap": 0.0}
 
     denied   = denied_symptoms or []
     intens   = intensities or {}
     mentions = mention_counts or {}
 
     rules   = get_all_rules()
+    if disease_scope is not None:
+        allowed = set(disease_scope)
+        rules = [r for r in rules if r["disease"] in allowed]
     matches = []
 
     for rule in rules:
+        if profile is not None and rule["disease"]=="migraine":
+            # Headache plus dizziness alone is too nonspecific. These are
+            # conservative educational prerequisites, not diagnostic criteria.
+            characteristic=profile.get("headache_side")=="một bên" or profile.get("headache_quality")=="theo nhịp mạch"
+            associated=bool({"nausea","vomiting"}&set(symptoms)) or profile.get("sensory_sensitivity") is True
+            if not (characteristic and associated):
+                continue
         result = _check_rule(rule, symptoms, denied, intens, mentions)
         if result is not None:
             matches.append(result)
 
     matches = _apply_differential_penalty(matches)
+    matches = [r for r in matches if r["confidence"] >= CONFIDENCE_THRESHOLD]
     matches.sort(key=lambda x: x["confidence"], reverse=True)
     top = matches[:MAX_RESULTS]
 
-    uncertain = False
+    uncertain = not top or top[0]["confidence"] < 0.68
     gap = 1.0
     if len(top) >= 2:
         gap       = round(top[0]["confidence"] - top[1]["confidence"], 3)
-        uncertain = gap < UNCERTAINTY_GAP
+        uncertain = uncertain or gap < UNCERTAINTY_GAP
 
     return {
         "results":   top,
         "uncertain": uncertain,
         "gap":       gap,
     }
-
-
-# ─── RESPONSE BUILDING ────────────────────────────────────
-
-def format_confidence_label(confidence: float) -> str:
-    if confidence >= 0.82:   return "Khả năng rất cao"
-    elif confidence >= 0.68: return "Khả năng cao"
-    elif confidence >= 0.54: return "Có thể"
-    else:                    return "Cần xem xét thêm"
-
-
-def severity_label(severity: str) -> str:
-    mapping = {
-        "low":    "Nhẹ ✅",
-        "medium": "Trung bình ⚠️",
-        "high":   "Nghiêm trọng 🔴",
-    }
-    return mapping.get(severity, severity)
-
-
-def _format_advice(advice: str) -> str:
-    """
-    Chuyển advice từ định dạng '- item\\n- item' (Kaggle)
-    hoặc chuỗi thông thường sang định dạng Markdown đẹp.
-    """
-    if not advice or advice.strip() == "Cần gặp bác sĩ để tư vấn thêm.":
-        return "Cần gặp bác sĩ để được khám và tư vấn chính xác."
-
-    # Nếu đã có dấu xuống dòng với '- ', giữ nguyên
-    lines = [l.strip() for l in advice.split("\n") if l.strip()]
-    formatted = []
-    for line in lines:
-        if line.startswith("- "):
-            formatted.append(line)
-        elif line.startswith("-"):
-            formatted.append("- " + line[1:].strip())
-        else:
-            formatted.append("- " + line)
-    return "\n".join(formatted)
-
-
-def _format_symptom_evidence(symptoms: List[str]) -> str:
-    if not symptoms:
-        return ""
-    return ", ".join(symptoms_to_vietnamese(symptoms))
-
-
-def build_response_text(
-    inference_result: Dict,
-    symptoms:         List[str],
-    symptom_display:  List[str],
-    denied_display:   Optional[List[str]] = None,
-) -> str:
-
-    results   = inference_result.get("results", [])
-    uncertain = inference_result.get("uncertain", False)
-
-    if not results:
-        return (
-            "Dựa trên triệu chứng bạn mô tả, hệ thống chưa tìm được "
-            "chẩn đoán phù hợp trong cơ sở dữ liệu y khoa.\n\n"
-            "Bạn có thể mô tả thêm triệu chứng cụ thể hơn không? "
-            "Ví dụ: sốt, ho, đau bụng, mệt mỏi, vàng da..."
-        )
-
-    top   = results[0]
-    lines = []
-
-    sym_str = ", ".join(symptom_display) if symptom_display else "các triệu chứng đã nêu"
-    lines.append(f"Tôi đã ghi nhận các triệu chứng của bạn: **{sym_str}**.")
-
-    if denied_display:
-        lines.append(f"_(Đã lưu ý bạn không có: {', '.join(denied_display)})_")
-
-    lines.append("")
-
-    if len(results) == 1:
-        lines.append("Dựa trên tập luật suy diễn y khoa, khả năng phù hợp nhất là:")
-    else:
-        lines.append("Dựa trên tập luật suy diễn y khoa, một số khả năng cần xem xét:")
-
-    lines.append("")
-
-    for i, r in enumerate(results, 1):
-        pct   = int(r["confidence"] * 100)
-        label = format_confidence_label(r["confidence"])
-        sev   = severity_label(r["severity"])
-        lines.append(f"**{i}. {r['name_vi']}** — {label} ({pct}% mức phù hợp) | Mức độ: {sev}")
-
-        evidence = _format_symptom_evidence(r.get("supporting", []))
-        if evidence:
-            lines.append(f"  Dấu hiệu đã khớp: {evidence}.")
-
-        missing = _format_symptom_evidence(r.get("missing_all", []))
-        if missing:
-            lines.append(f"  Cần hỏi thêm/kiểm tra thêm: {missing}.")
-
-        lines.append("")
-
-    if uncertain and len(results) >= 2:
-        lines.append(
-            f"> ⚠️ Hai khả năng đầu có mức phù hợp gần nhau "
-            f"({int(results[0]['confidence']*100)}% vs {int(results[1]['confidence']*100)}%). "
-            f"Cần thêm thông tin để phân biệt chính xác hơn."
-        )
-        lines.append("")
-
-    lines.append("---")
-    lines.append(f"**💡 Lời khuyên (cho khả năng cao nhất — {top['name_vi']}):**")
-    lines.append(_format_advice(top["advice"]))
-    lines.append("")
-
-    if top["see_doctor"]:
-        lines.append("🏥 **Khuyến nghị:** Bạn nên đến gặp bác sĩ để được chẩn đoán chính xác.")
-    else:
-        lines.append(
-            "✅ Bạn có thể tự theo dõi tại nhà. "
-            "Nếu triệu chứng nặng hơn hoặc kéo dài, hãy đi khám."
-        )
-
-    lines.append("")
-    lines.append(
-        "⚕️ _Lưu ý: Đây là kết quả tham khảo từ hệ chuyên gia dựa trên luật, "
-        "không phải hệ thống tự học và không thay thế chẩn đoán của bác sĩ._"
-    )
-
-    return "\n".join(lines)
