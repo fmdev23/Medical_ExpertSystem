@@ -115,14 +115,27 @@ def understand_turn(text, conv, method="dictionary", *, excluded_terms=()):
     answer = fold_assertions(re.sub(r"^\s*dạ(?:\s*,\s*|\s+)", "", text, flags=re.I)).strip(" .!?…")
     answer = re.sub(r"^da\s*,\s*", "", answer)
     pending = conv.get("pending_question")
+    recent_turn = max((fact["turn"] for fact in conv["facts"].values()), default=-1)
+    other_subject_since = conv.get("last_other_report", -1) > recent_turn
+    phrase = dialogue_phrase(answer)
+    if re.fullmatch(r"(?:(?:toi|tui|minh|em) )?(?:(?:toi gio|den gio|(?:hom |bua )?nay|gio|bay gio) )?"
+                    r"(?:(?:da )?het(?: han| tron)?|da khoi|dut)(?: roi)?", phrase):
+        active = [code for code, fact in conv["facts"].items()
+                  if fact["turn"] == recent_turn and fact["state"] == "present"]
+        if not other_subject_since and len(active) == 1 and conv["turn_count"] - recent_turn <= 4:
+            conv["pending_question"] = None
+            return {"resolved": active, "intensities": {}}
+        if active or other_subject_since or phrase not in {"het roi", "da het", "da khoi", "dut roi"}:
+            return {"ambiguous_reference": True, "intensities": {}}
     answers = {
-        "confirmed": {"co", "dung", "dung roi", "vang", "yes", "co bi", "co luon"},
+        "confirmed": {"co", "dung", "dung roi", "vang", "yes", "co bi", "co luon", "cung co"},
         "denied": {"khong", "no", "khong co", "hong", "hong co", "chua co"},
         "resolved": {"da het", "het roi", "khong con", "da khoi", "dut roi", "hong con"},
-        "unknown": {"chua ro", "khong ro", "khong biet", "khong biet nua", "hong ro", "hong biet", "hong biet nua"},
+        "unknown": {"chua ro", "chua biet", "khong ro", "khong biet", "khong biet nua", "hong ro",
+                    "hong biet", "hong biet nua", "khong nho nua", "hong nho nua"},
     }
     short=None
-    if pending and pending.get("symptom"):
+    if pending and pending.get("symptom") and not other_subject_since:
         head=re.split(r"[,;]|\bnhung\b",answer,maxsplit=1)[0].strip()
         short_phrase = re.sub(r"^(?:toi|tui|minh|em) ", "", dialogue_phrase(head))
         for field,phrases in answers.items():

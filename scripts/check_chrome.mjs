@@ -1,4 +1,4 @@
-// Run with node scripts/check_chrome.mjs <training-output-dir> [--all | --dialogues-only | --nlp-v2] [--headed].
+// Run with node scripts/check_chrome.mjs <training-output-dir> [--all | --dialogues-only | --nlp-v2 | --nlp-v3] [--headed].
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -193,14 +193,16 @@ async function recordDialogue(page, base, dialogue) {
 
 async function main() {
   const [directory, ...flags] = process.argv.slice(2);
-  if (!directory || flags.some(flag => !['--all', '--dialogues-only', '--nlp-v2', '--headed'].includes(flag))
-      || flags.filter(flag => ['--all', '--dialogues-only', '--nlp-v2'].includes(flag)).length > 1) {
-    throw new Error('Usage: node scripts/check_chrome.mjs <training-output-dir> [--all | --dialogues-only | --nlp-v2] [--headed]');
+  const scopes = ['--all', '--dialogues-only', '--nlp-v2', '--nlp-v3'];
+  if (!directory || flags.some(flag => ![...scopes, '--headed'].includes(flag))
+      || flags.filter(flag => scopes.includes(flag)).length > 1) {
+    throw new Error('Usage: node scripts/check_chrome.mjs <training-output-dir> [--all | --dialogues-only | --nlp-v2 | --nlp-v3] [--headed]');
   }
   const runDir = resolve(directory);
   const all = flags.includes('--all');
   const nlpV2 = flags.includes('--nlp-v2');
-  const dialoguesOnly = flags.includes('--dialogues-only') || nlpV2;
+  const nlpV3 = flags.includes('--nlp-v3');
+  const dialoguesOnly = flags.includes('--dialogues-only') || nlpV2 || nlpV3;
   const headless = !flags.includes('--headed');
   const screenshotDir = join(runDir, 'chrome');
   await mkdir(screenshotDir, { recursive: true });
@@ -210,7 +212,7 @@ async function main() {
   const startedAt = new Date().toISOString();
   const scriptArgs = ['-B', '-u', '-m', 'scripts.chrome_source_cases', runDir];
   if (all) scriptArgs.push('--all');
-  if (dialoguesOnly) scriptArgs.push(nlpV2 ? '--nlp-v2' : '--dialogues-only');
+  if (dialoguesOnly) scriptArgs.push(nlpV2 ? '--nlp-v2' : nlpV3 ? '--nlp-v3' : '--dialogues-only');
   const server = spawn(join(root, '.venv', 'Scripts', 'python.exe'), scriptArgs, {
     cwd: root, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
   });
@@ -348,7 +350,11 @@ async function main() {
   }
 }
 
-main().catch(error => {
-  console.error(error);
-  process.exitCode = 1;
-});
+export { checkSessionControls, installedChrome, openSession, submit, view };
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

@@ -9,7 +9,7 @@ from time import monotonic
 from conversation import ACTIVE_REPORTS, FACT_STATE_LABELS, dialogue_phrase, reported_condition_views
 from knowledge_base import medquad_reference
 from nlp import (
-    extract_symptoms_with_context, fold_text, format_temperature, measured_temperature,
+    extract_symptoms_with_context, factual_text, fold_text, format_temperature, measured_temperature,
     symptom_language_candidates, symptoms_to_vietnamese,
 )
 
@@ -378,25 +378,29 @@ def understand_automatic(text, conv, base=None):
     language_ms = 0
     local = {"status": "not_needed"}
     if intent == "symptoms" and base.get("unparsed_complaint"):
+        from symptom_ranking import candidate_annotation, clarification_candidate
         started = monotonic()
-        candidates = symptom_language_candidates(text, labels)
+        report = factual_text(text)
+        candidates = symptom_language_candidates(report, labels)
         order = chat_configuration()["order"]
         cloud_enabled = any(provider in {"gemini", "openai"} for provider in order)
         if len(candidates) == 1 and not cloud_enabled:
             code = next(iter(candidates))
             if code not in conv["facts"]:
                 result["language_suggestions"] = [code]
+                result["language_candidates"] = [candidate_annotation(text, code, "dictionary", candidates[code])]
                 local = {"status": "not_needed", "provider": "dictionary", "reason": "local_clarification"}
         elif not cloud_enabled:
-            from symptom_ranking import clarification_candidate
-            candidate = clarification_candidate(text, labels.keys() | conv["facts"].keys())
+            candidate = clarification_candidate(report, labels.keys() | conv["facts"].keys())
             if candidate:
                 result["language_suggestions"] = [candidate["code"]]
+                result["language_candidates"] = [candidate if report == text else
+                    candidate_annotation(text, candidate["code"], "char_tfidf", score=candidate["confidence"])]
                 local = {"status": "not_needed", "provider": "char_tfidf", "reason": "local_clarification"}
             elif order[0] == "lmstudio" and candidates:
-                local = parse_message(text, conv.get("messages", []), conv.get("pending_question"), known=labels)
+                local = parse_message(report, conv.get("messages", []), conv.get("pending_question"), known=labels)
         elif cloud_enabled:
-            local = parse_message(text, conv.get("messages", []), conv.get("pending_question"), known=labels)
+            local = parse_message(report, conv.get("messages", []), conv.get("pending_question"), known=labels)
         language_ms = round((monotonic() - started) * 1000)
     if local["status"]=="ready":
         for item in local["suggestions"]:
@@ -404,6 +408,8 @@ def understand_automatic(text, conv, base=None):
             previous_state = conv["facts"].get(code, {}).get("state")
             if code not in labels and item["state"] != previous_state:
                 result.setdefault("language_suggestions", []).append(code)
+                result.setdefault("language_candidates", []).append(
+                    candidate_annotation(text, code, local["provider"], item.get("evidence")))
         result["language_intent"]=local["intent"]
     for state,field in FIELDS.items():
         result[field]=[code for code,value in labels.items() if value==state]
@@ -417,6 +423,7 @@ def understand_automatic(text, conv, base=None):
 def update_profile(conv, text, understood=None):
     profile=conv.setdefault("profile",{})
     previous=dict(profile)
+    text = factual_text(text)
     folded=fold_text(text)
     if (temperature := measured_temperature(text)) is not None:
         profile["temperature_c"] = temperature

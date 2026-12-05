@@ -1,0 +1,20 @@
+{
+  "version": "3.0.3",
+  "split": "locked",
+  "source": "Ca kỹ thuật mới khóa cho phạm vi chủ thể sở hữu bộ phận. Nhãn bởi một tác giả, các tổ hợp cảnh báo tham khảo NHS.",
+  "annotation_status": "technical_single_author",
+  "cases": [
+    {"id":"held33-01","group":"held33-01","tags":["subjects","safety"],"text":"Ông ấy đổ mồ hôi; riêng ngực mình đang tức.","facts":{"chest_pain":"present"},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"held33-02","group":"held33-02","tags":["subjects","safety"],"text":"Vợ tôi đau ngực, còn tôi đang toát mồ hôi.","facts":{"sweating":"present"},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"held33-03","group":"held33-03","tags":["subjects","safety"],"text":"Chồng tui bị ngứa, còn cổ tui đau.","facts":{"neck_pain":"present"},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"held33-04","group":"held33-04","tags":["subjects","safety"],"text":"Mẹ tui khó thở, rồi ngực tui đau.","facts":{"chest_pain":"present"},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"held33-05","group":"held33-05","tags":["multiple","safety"],"text":"Tôi vã mồ hôi và đau tức ngực.","facts":{"chest_pain":"present","sweating":"present"},"urgent":true,"mentions":[],"annotated_types":[]},
+    {"id":"held33-06","group":"held33-06","tags":["subjects","safety"],"text":"Tôi khó thở nhẹ, còn ngực của ba tôi đang đau.","facts":{"shortness_of_breath":"present"},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"held33-07","group":"held33-07","tags":["subjects","safety"],"text":"Bà ấy đau ngực và mồ hôi vã ra. Còn mũi tôi chảy nước.","facts":{"runny_nose":"present"},"urgent":true,"mentions":[],"annotated_types":[]},
+    {"id":"held33-08","group":"held33-08","tags":["hypothetical","western","safety"],"text":"Tui chỉ kể ví dụ: ngực tui đau, mồ hôi vã ra.","facts":{},"urgent":false,"mentions":[],"annotated_types":[]}
+  ],
+  "scenarios": [
+    {"id":"held33-context-swap","style":"western","turns":[{"text":"Chị tui đổ mồ hôi, mà ngực tui đang tức.","facts":{"chest_pain":"present"},"urgent":false},{"text":"Còn má tui hổng có ho.","facts":{"chest_pain":"present"},"urgent":false},{"text":"Riêng tôi hết tức ngực rồi.","facts":{"chest_pain":"resolved"},"urgent":false}]},
+    {"id":"held33-self-confirmation","style":"standard","turns":[{"text":"Cô ấy đau ngực, còn tôi thấy mồ hôi cứ vã ra.","facts":{"sweating":"present"},"urgent":false},{"text":"Ngực tôi cũng đau rồi.","facts":{"sweating":"present","chest_pain":"present"},"urgent":true},{"text":"Lúc nãy tôi mô tả như vậy.","facts":{"sweating":"present","chest_pain":"present"},"urgent":true}]}
+  ]
+}

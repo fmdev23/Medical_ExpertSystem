@@ -62,3 +62,8 @@ def dialect_view(view):
 def search_view(view):
     view = view.sub(r"[^\x00-\x7f]", lambda char: search_key(char[0]))
     return view.sub(r"\bhong (?=co\b|bi\b|mac\b|con\b|ro\b|biet\b|chac\b)", "khong ")
+
+
+SHORT_NEGATION = re.compile(
+    r"\b(?:ko|k0)\b|\bk(?=\s+(?:co|bi|mac|thay|con|the|biet|ro|sot|ho|dau|chac|muon)\b)"
+)

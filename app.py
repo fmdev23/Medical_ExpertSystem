@@ -46,8 +46,8 @@ from chatbot import (FIELDS, INFORMATIONAL_INTENTS, MENTAL_CONTEXT_SIGNS, assess
 from diagnosis import local_model
 from diagnosis_data import DEMO_LABELS
 from knowledge_base import get_knowledge_status
-from medical_entities import find_entities
-from nlp import extract_symptoms_with_context, fold_text, format_temperature, split_subject_reports, symptoms_to_vietnamese
+from medical_entities import original_annotations, report_entities
+from nlp import extract_symptoms_with_context, fold_text, format_temperature, split_subject_views, symptoms_to_vietnamese
 from safety import assess_safety, emergency_reply
 from storage import Store
 
@@ -171,14 +171,19 @@ def chat():
     conv["method"] = "auto"
     conv["turn_count"] += 1
     original_message = message
-    message, other_reports = split_subject_reports(message)
+    self_view, other_reports = split_subject_views(message)
+    message = self_view.text
     other_flags = set()
+    other_entities = []
     for report in other_reports:
         other_case = new_conversation()
-        merge_facts(other_case, extract_symptoms_with_context(report, allow_other_subject=True))
-        other_flags.update(assess_safety(report, other_case)["flags"])
+        extracted = extract_symptoms_with_context(report.text, allow_other_subject=True)
+        merge_facts(other_case, extracted)
+        other_flags.update(assess_safety(report.text, other_case)["flags"])
+        other_entities.extend(report_entities(report, original_message, extracted, other=True))
     definitions = reported_definitions()
     if other_reports and not message:
+        conv["last_other_report"] = conv["turn_count"]
         current_flags = conv.get("safety_flags", [])
         flags = sorted(other_flags | set(current_flags))
         urgent = bool(conv.get("urgent") or other_flags)
@@ -195,8 +200,10 @@ def chat():
                        denied=symptoms_to_vietnamese(conv["denied_symptoms"]),
                        resolved=symptoms_to_vietnamese(conv["resolved_symptoms"]),
                        unknown=symptoms_to_vietnamese(conv.get("unknown_symptoms", [])),
+                       language_entities=sorted(other_entities, key=lambda item: item["span"]),
                        reported_conditions=reported_condition_views(conv, definitions),
-                       processing=conv.get("processing", {}), followup=None if urgent else conv.get("pending_question"),
+                       processing=conv.get("processing", {}), followup=None,
+                       pending_question=None if urgent else conv.get("pending_question"),
                        results=[] if urgent else conv.get("last_results", []))
     conversational_intent = chat_intent(message)
     informational = conversational_intent in INFORMATIONAL_INTENTS
@@ -263,6 +270,11 @@ def chat():
     if guard["urgent"]:
         conv["pending_question"] = None
         reply = emergency_reply(guard["flags"])
+    elif other_flags:
+        reply = emergency_reply(other_flags, other_person=True)
+    elif understood.get("ambiguous_reference"):
+        conversational_intent = "clarification"
+        reply = "Bạn đang nói triệu chứng nào đã hết? Bạn có thể nêu tên triệu chứng giúp mình."
     else:
         profile = conv.get("profile", {})
         if (present or profile.get("temperature_c") is not None) and profile.get("age", 18) >= 18:
@@ -302,9 +314,9 @@ def chat():
     if (temperature is not None and not guard["urgent"]
             and diagnosis.get("pattern") != "high_measured_temperature"):
         reply = f"Mình ghi nhận nhiệt độ bạn báo là {format_temperature(temperature)}.\n\n" + reply
-    if other_flags and not guard["urgent"]:
-        reply = emergency_reply(other_flags, other_person=True) + "\n\nVề phần bạn vừa kể:\n\n" + reply
-    wording={"status":"not_used","provider":"safety_rules" if guard["urgent"] else "knowledge_base"}
+    if other_flags:
+        diagnosis = {"provider": "safety_rules"}
+    wording={"status":"not_used","provider":"safety_rules" if guard["urgent"] or other_flags else "knowledge_base"}
     if conversational_intent in {"symptoms", "assessment", "care"} and diagnosis.get("status") == "shown" and diagnosis["provider"] == "local_diagnosis_model":
         wording = {"reply": reply, "status": "ready", "provider": "local_diagnosis_model"}
     conv["wording_status"] = wording["status"]
@@ -324,16 +336,19 @@ def chat():
     save_session(conv)
     def event(item):
         return "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
-    literal_entities = find_entities(original_message)
-    if message == original_message:
-        literal_entities.extend(understood.get("mentions", ()))
+    literal_entities = sorted(other_entities + report_entities(self_view, original_message, understood),
+                              key=lambda item: item["span"])
+    delivered_guard = ({**guard, "urgent": True, "flags": sorted(set(guard["flags"]) | other_flags),
+                        "other_person_flags": sorted(other_flags)} if other_flags else guard)
     events = [event(dict(type="meta", symptoms=display, denied=denied, resolved=resolved,
-                         urgent=guard["urgent"], safety=guard, uncertain=inference["uncertain"],
+                         urgent=delivered_guard["urgent"], safety=delivered_guard, uncertain=inference["uncertain"],
                          unknown=symptoms_to_vietnamese(conv.get("unknown_symptoms",[])),
                          turn=conv["turn_count"], intent="symptom", conversation_intent=conversational_intent,
                          llm_fallback=wording["status"]=="fallback",processing=processing,
-                         followup=followup, pending_question=conv.get("pending_question"), facts=conv["facts"],
+                         followup=followup, pending_question=None if other_flags else conv.get("pending_question"), facts=conv["facts"],
                          language_entities=literal_entities,
+                         language_candidates=original_annotations(
+                             self_view, original_message, understood.get("language_candidates", ())),
                          reported_conditions=reported_condition_views(conv, definitions))),
               event(dict(type="text",content=reply)), event(dict(type="done",results=summaries))]
     return Response(iter(events), content_type="text/event-stream; charset=utf-8", headers={"Cache-Control":"no-cache", "X-Accel-Buffering":"no"})
@@ -348,7 +363,7 @@ def reset():
 @app.get("/api/status")
 def status():
     model = local_model()
-    return jsonify(status="running", version="7.0-simple", session_type="server-side-sqlite",
+    return jsonify(status="running", version="7.0-simple", nlp_version="3.0.3", session_type="server-side-sqlite",
                    backend="Sourced assessment + DDXPlus cross-check" if model else "Sourced assessment",
                    clinical_validation="not_established",
                    disease_scope=sorted({code for topic in guidance() for code in topic["diseases"]}),

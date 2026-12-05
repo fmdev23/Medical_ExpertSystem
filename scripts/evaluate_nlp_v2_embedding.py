@@ -15,8 +15,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model-dir", required=True, type=Path)
     parser.add_argument("--symptom-classifier", type=Path)
+    parser.add_argument("--phase2-split", choices=("development", "locked"))
+    parser.add_argument("--freeze", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
+    if args.phase2_split == "locked":
+        from scripts.evaluate_nlp_v3 import verify_freeze
+        if not args.freeze:
+            parser.error("Tập locked cần tham số --freeze")
+        freeze_sha = verify_freeze(args.freeze, args.output)
+    else:
+        freeze_sha = None
     sys.path.append(str(args.model_dir.resolve() / "deps"))
     import numpy as np
     import onnxruntime as ort
@@ -62,6 +71,10 @@ def main():
     groups["legacy_explicit"] = [(text, {code for code, state in case["expected"].items() if state == "present"})
                                  for case in legacy["groups"] for text in case["utterances"]
                                  if any(state == "present" for state in case["expected"].values())]
+    if args.phase2_split:
+        suffix = "devel" if args.phase2_split == "development" else "locked"
+        source = json.loads((ROOT / f"data/nlp_v3_{suffix}.json").read_text("utf-8"))
+        groups = {args.phase2_split: [(row["text"], {row["candidate"]}) for row in source["cases"] if row.get("candidate")]}
     classifier = None
     if args.symptom_classifier:
         from joblib import load
@@ -83,7 +96,9 @@ def main():
             count = len(samples)
             raw[name][method] = {"queries": count, "precision_at_1": sum(bool(row[0] & set(row[rank_idx][:1]))
                         for row in records) / count, "recall_at_3": sum(len(row[0] & set(row[rank_idx][:3])) / len(row[0])
-                        for row in records) / count, "p50_ms": float(np.percentile([r[time_idx] for r in records], 50)),
+                        for row in records) / count, "mrr": sum(next((1 / idx for idx, code in enumerate(
+                            row[rank_idx], 1) if code in row[0]), 0.0) for row in records) / count,
+                        "p50_ms": float(np.percentile([r[time_idx] for r in records], 50)),
                         "p95_ms": float(np.percentile([r[time_idx] for r in records], 95))}
         if name != "legacy_explicit" and classifier is not None:
             counts = dict.fromkeys(("dictionary_rules", "baseline_lexical_hint",
@@ -107,8 +122,11 @@ def main():
             "system": platform.system(), "cpu_threads": 2, "model_bytes": weight_file.stat().st_size,
             "weight_sha256": digest(weight_file), "tokenizer_sha256": digest(tokenizer_file),
             "cold_load_ms": cold_load_ms, "index_build_ms": index_build_ms, "peak_working_set_bytes": peak_rss(),
-            "scope": "Canonical symptom retrieval, not clinical inference. Only five ambiguous queries.",
+            "scope": "Canonical symptom retrieval. The two indexes use different text representations.",
             "results": raw}
+    if args.phase2_split:
+        data["phase2_split"] = args.phase2_split
+        data["freeze_sha256"] = freeze_sha
     if args.symptom_classifier:
         data["classifier_sha256"] = digest(args.symptom_classifier)
     with args.output.open("x", encoding="utf-8") as stream:

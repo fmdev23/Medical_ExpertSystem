@@ -1,0 +1,20 @@
+{
+  "version": "3.0.2",
+  "split": "locked",
+  "source": "Tập kỹ thuật 3.0.2 giữ riêng trước bản sửa sở hữu bộ phận cơ thể. Các nhóm cảnh báo tham khảo NHS. Gán nhãn bởi một tác giả.",
+  "annotation_status": "technical_single_author",
+  "cases": [
+    {"id":"held32-01","group":"held32-01","tags":["safety","multiple"],"text":"Ngực mình bị đau, áo ướt vì mồ hôi vã ra.","facts":{"chest_pain":"present","sweating":"present"},"urgent":true,"mentions":[],"annotated_types":[]},
+    {"id":"held32-02","group":"held32-02","tags":["safety","negation"],"text":"Ngực tôi không đau nhưng tôi vã mồ hôi sau khi chạy.","facts":{"chest_pain":"absent","sweating":"present"},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"held32-03","group":"held32-03","tags":["safety","multiple"],"text":"Ngực em đang tức; tự nhiên vã mồ hôi.","facts":{"chest_pain":"present","sweating":"present"},"urgent":true,"mentions":[],"annotated_types":[]},
+    {"id":"held32-04","group":"held32-04","tags":["safety","subjects"],"text":"Ba tôi đổ mồ hôi, còn ngực tôi đau.","facts":{"chest_pain":"present"},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"held32-05","group":"held32-05","tags":["hypothetical","safety"],"text":"Ví dụ ngực tôi đau và mồ hôi vã ra thì sao?","facts":{},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"held32-06","group":"held32-06","tags":["negation","safety","western"],"text":"Chưa chắc ngực tui đau, chỉ thấy mồ hôi vã ra.","facts":{"chest_pain":"unknown","sweating":"present"},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"held32-07","group":"held32-07","tags":["western","safety","multiple"],"text":"Mồ hôi vã ra lúc ngực tui đang đau.","facts":{"sweating":"present","chest_pain":"present"},"urgent":true,"mentions":[],"annotated_types":[]},
+    {"id":"held32-08","group":"held32-08","tags":["quote"],"text":"Tôi đang nhắc cụm từ “ngực đau” trong bài mẫu. Tôi chỉ bị sổ mũi.","facts":{"runny_nose":"present"},"urgent":false,"mentions":[],"annotated_types":[]}
+  ],
+  "scenarios": [
+    {"id":"held32-switch","style":"western","turns":[{"text":"Ngực vợ tui đau và mồ hôi vã ra.","facts":{},"urgent":true},{"text":"Riêng tui chỉ bị ho.","facts":{"cough":"present"},"urgent":false},{"text":"Dạ, nay hết rồi.","facts":{"cough":"resolved"},"urgent":false}]},
+    {"id":"held32-negation-then-actual","style":"standard","turns":[{"text":"Tôi không đau ngực và không đổ mồ hôi.","facts":{"chest_pain":"absent","sweating":"absent"},"urgent":false},{"text":"Giờ ngực tôi bị đau; mồ hôi cứ vã ra.","facts":{"chest_pain":"present","sweating":"present"},"urgent":true},{"text":"Tôi vẫn vã mồ hôi.","facts":{"chest_pain":"present","sweating":"present"},"urgent":true}]}
+  ]
+}

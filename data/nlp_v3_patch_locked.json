@@ -1,0 +1,22 @@
+{
+  "version": "3.0.1",
+  "split": "locked",
+  "source": "Ca kỹ thuật mới sau 3.0.0, khung triệu chứng dùng tài liệu NHS. Gán nhãn bởi một tác giả và không chứa hồ sơ bệnh nhân.",
+  "annotation_status": "technical_single_author",
+  "cases": [
+    {"id":"patch-held01","group":"patch-held01","tags":["safety","western","multiple"],"text":"Ngực tui đau, mồ hôi vã ra từng chặp.","facts":{"chest_pain":"present","sweating":"present"},"urgent":true,"mentions":[],"annotated_types":[]},
+    {"id":"patch-held02","group":"patch-held02","tags":["safety","negation"],"text":"Tôi tức ngực, không đổ mồ hôi.","facts":{"chest_pain":"present","sweating":"absent"},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"patch-held03","group":"patch-held03","tags":["safety","subjects","western"],"text":"Chồng tui vã mồ hôi lạnh; còn tui đau ngực.","facts":{"chest_pain":"present"},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"patch-held04","group":"patch-held04","tags":["safety","hypothetical"],"text":"Nếu giả sử mồ hôi vã ra và đau ngực thì sao?","facts":{},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"patch-held05","group":"patch-held05","tags":["safety","quote"],"text":"Tôi đọc bài mẫu “tức ngực và mồ hôi vã ra”, còn tôi chỉ ngứa da.","facts":{"itching":"present"},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"patch-held06","group":"patch-held06","tags":["time","western"],"text":"Hôm kia vã mồ hôi, giờ tui đang ho.","facts":{"sweating":"unknown","cough":"present"},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"patch-held07","group":"patch-held07","tags":["accentless","indirect"],"text":"Tôi thấy hong dau nhiều.","facts":{},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"patch-held08","group":"patch-held08","tags":["standard"],"text":"Tôi thấy họng đau khi nuốt.","facts":{"sore_throat":"present"},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"patch-held09","group":"patch-held09","tags":["safety","negation","western"],"text":"Tui hông có vã mồ hôi. Tui vẫn đau ngực.","facts":{"chest_pain":"present","sweating":"absent"},"urgent":false,"mentions":[],"annotated_types":[]},
+    {"id":"patch-held10","group":"patch-held10","tags":["safety","subjects","multiple"],"text":"Vợ tôi đang đau ngực, mồ hôi vã ra ướt áo; riêng tôi chỉ buồn nôn.","facts":{"nausea":"present"},"urgent":true,"mentions":[],"annotated_types":[]}
+  ],
+  "scenarios": [
+    {"id":"patch-held-series-a","style":"western","turns":[{"text":"Tui không có toát mồ hôi hay khó thở.","facts":{"sweating":"absent","shortness_of_breath":"absent"},"urgent":false},{"text":"Giờ ngực tui đau và mồ hôi vã ra.","facts":{"sweating":"present","shortness_of_breath":"absent","chest_pain":"present"},"urgent":true},{"text":"Tui đỡ đau ngực rồi.","facts":{"sweating":"present","shortness_of_breath":"absent","chest_pain":"present"},"urgent":true}]},
+    {"id":"patch-held-series-b","style":"standard","turns":[{"text":"Chị tôi tức ngực và vã mồ hôi.","facts":{},"urgent":true},{"text":"Riêng tôi chỉ đau họng nhẹ.","facts":{"sore_throat":"present"},"urgent":false},{"text":"Người tôi thấy dễ chịu hơn, vẫn còn đau họng.","facts":{"sore_throat":"present"},"urgent":false}]}
+  ]
+}

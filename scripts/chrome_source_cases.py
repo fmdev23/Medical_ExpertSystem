@@ -194,7 +194,9 @@ if __name__ == "__main__":
     scope.add_argument("--all", action="store_true", help="Send every eligible source row and existing dialogue")
     scope.add_argument("--dialogues-only", action="store_true", help="Replay the existing dialogue scenarios")
     scope.add_argument("--nlp-v2", action="store_true", help="Replay NLP v2 dialogue regressions")
+    scope.add_argument("--nlp-v3", action="store_true", help="Replay NLP v3 development regressions")
     args = parser.parse_args()
     os.environ["DIAGNOSIS_MODEL"] = "auto"
-    serve(args.run_dir.resolve(), all_rows=args.all, dialogues_only=args.dialogues_only or args.nlp_v2,
-          dialogue_split="nlp_v2" if args.nlp_v2 else "all")
+    dialogue_split = "nlp_v3" if args.nlp_v3 else "nlp_v2" if args.nlp_v2 else "all"
+    serve(args.run_dir.resolve(), all_rows=args.all, dialogues_only=args.dialogues_only or args.nlp_v2 or args.nlp_v3,
+          dialogue_split=dialogue_split)

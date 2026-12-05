@@ -33,6 +33,18 @@ def generalization_cases(profiles):
 
 
 def load_scenarios(split="all"):
+    if split == "nlp_v3":
+        suite = json.loads((ROOT / "data/nlp_v3_devel.json").read_text("utf-8"))
+        scenarios = suite["scenarios"].copy()
+        for row in suite["cases"]:
+            turn = {key: row[key] for key in ("text", "facts", "urgent")}
+            if row.get("candidate"):
+                turn["question"] = row["candidate"]
+            if "reported" in row:
+                turn["reported"] = row["reported"]
+            scenarios.append({"id": row["id"], "style": "western" if "western" in row["tags"] else "standard",
+                              "turns": [turn]})
+        return {"scope": suite["source"]}, scenarios
     if split == "nlp_v2":
         path = ROOT / "data/nlp_v2_dialogues.json"
         return {"scope": "NLP v2 engineering dialogues; no clinical labels"}, json.loads(path.read_text("utf-8"))
@@ -182,7 +194,7 @@ def run_chrome(scenarios, path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split", choices=(*SPLITS, "all", "nlp_v2"), required=True)
+    parser.add_argument("--split", choices=(*SPLITS, "all", "nlp_v2", "nlp_v3"), required=True)
     parser.add_argument("--model", choices=("auto", "disabled"), default="auto")
     parser.add_argument("--project", type=Path, default=ROOT)
     parser.add_argument("--output", type=Path)

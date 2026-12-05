@@ -1,0 +1,26 @@
+{
+  "version": "3.0.0",
+  "normalization": "NFC nguyên văn cho offset; search_key tự bỏ dấu để lập khóa so sánh; không ghi đè original text",
+  "offsets": "Chỉ số Unicode theo Python; [start, end); tính từ surface và occurrence trên text",
+  "roles": {
+    "train": ["data/assertion_patterns.jsonl (split train)", "data/raw/phoner-covid19-9af190a/train_syllable.json"],
+    "validation": ["data/nlp_v3_devel.json", "data/assertion_patterns.jsonl (split validation)", "data/raw/phoner-covid19-9af190a/dev_syllable.json"],
+    "locked": ["data/nlp_v3_locked.json", "data/raw/phoner-covid19-9af190a/test_syllable.json"],
+    "regression": ["data/dialogue_cases.json", "data/nlp_v2_cases.json", "data/nlp_v2_dialogues.json", "data/diagnosis_vi_cases.json"]
+  },
+  "sources": {
+    "internal": {
+      "status": "Gán nhãn kỹ thuật bởi một tác giả; không lấy từ phiên bệnh nhân",
+      "license": "Cùng mã nguồn dự án; chưa cấp giấy phép phân phối riêng",
+      "fields": ["id", "group", "tags", "text", "facts", "urgent", "mentions", "scenarios"]
+    },
+    "phoner": {
+      "revision": "9af190aa76adcfad0a2d14fab9bcab2b252c9c2e",
+      "source": "https://github.com/VinAIResearch/PhoNER_COVID19/tree/9af190aa76adcfad0a2d14fab9bcab2b252c9c2e",
+      "paper": "https://aclanthology.org/2021.naacl-main.173/",
+      "terms": "Nghiên cứu hoặc giáo dục; không phân phối dữ liệu gốc hay bản biến đổi; trích dẫn bài báo",
+      "annotation": "Nhãn BIO do nhóm công bố gán. Đối chứng một nhãn gộp SYMPTOM_AND_DISEASE.",
+      "grouping": "Split công bố ở cấp câu. Bỏ dòng có khóa bỏ dấu, bỏ dấu câu và che chữ số trùng với một dòng trước. Không suy ra độc lập theo bài báo vì tệp không có document ID."
+    }
+  }
+}

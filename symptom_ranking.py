@@ -40,6 +40,15 @@ def rank_candidates(text, known=()):
     return sorted(best.items(), key=lambda item: (-item[1], item[0]))[:8]
 
 
+def candidate_annotation(text, code, method, evidence=None, score=None):
+    start = text.lower().find(evidence.lower()) if evidence else -1
+    span = (start, start + len(evidence)) if start >= 0 else (0, len(text))
+    return {"code": code, "entity_type": "SYMPTOM", "span": span,
+            "normalized_span": (len(fold_text(text[:span[0]])), len(fold_text(text[:span[1]]))),
+            "evidence": text[slice(*span)], "method": method, "confidence": score,
+            "state": "unknown", "experiencer": "self", "context": "clarification_only"}
+
+
 def clarification_candidate(text, known=()):
     # These thresholds were selected on development in train_nlp_v2.
     ranked = rank_candidates(text, known)
@@ -49,5 +58,4 @@ def clarification_candidate(text, known=()):
     runner_up = ranked[1][1] if len(ranked) > 1 else 0
     if score < .65 or score - runner_up < .18:
         return None
-    return {"code": code, "entity_type": "SYMPTOM", "span": (0, len(text)), "normalized_span": None,
-            "evidence": text, "method": "char_tfidf", "confidence": score, "context": "clarification_only"}
+    return candidate_annotation(text, code, "char_tfidf", score=score)

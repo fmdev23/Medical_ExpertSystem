@@ -187,6 +187,81 @@ class ChatTests(unittest.TestCase):
         self.assertFalse(separate["urgent"])
         self.assertEqual(separate["facts"], {})
 
+    def test_family_warning_and_original_spans_in_a_mixed_turn(self):
+        text = "Vợ tôi đang đau ngực với khó thở, còn tôi thì bị ngứa da."
+        result = self.chat(text)
+        self.assertTrue(result["urgent"])
+        self.assertIn("chest_pain_with_breathing_difficulty", result["safety"]["other_person_flags"])
+        self.assertEqual(result["results"], [])
+        self.assertEqual(result["facts"]["itching"]["state"], "present")
+        self.assertNotIn("chest_pain", result["facts"])
+        self.assertFalse(self.client.get("/api/case").json["urgent"])
+        entities = {m["code"]: m for m in result["language_entities"] if m["entity_type"] == "SYMPTOM"}
+        self.assertEqual(entities["chest_pain"]["experiencer"], "other")
+        self.assertEqual(entities["itching"]["experiencer"], "self")
+        for entity in entities.values():
+            self.assertEqual(text[slice(*entity["span"])], entity["evidence"])
+
+    def test_quoted_warning_and_past_temperature_stay_out_of_current_facts(self):
+        first = self.chat("Tôi đo được 36,8 độ C.")
+        self.assertFalse(first["urgent"])
+        second = self.chat("Tôi đọc ví dụ “đau ngực và khó thở”. Hôm qua tôi đo được 40 độ C.")
+        self.assertFalse(second["urgent"])
+        self.assertNotIn("chest_pain", second["facts"])
+        self.assertNotIn("shortness_of_breath", second["facts"])
+        self.assertEqual(second["facts"]["fever"]["state"], "unknown")
+        self.assertEqual(self.client.get("/api/case").json["profile"]["temperature_c"], 36.8)
+
+    def test_resolve_and_recur_without_applying_recovery_to_the_pending_question(self):
+        first = self.chat("Tui đang ho.")
+        self.assertEqual(first["pending_question"]["symptom"], "chills")
+        second = self.chat("Bữa nay hết hẳn rồi.")
+        self.assertEqual(second["facts"]["cough"]["state"], "resolved")
+        self.assertNotIn("chills", second["facts"])
+        third = self.chat("Tui bị ho lại.")
+        self.assertEqual(third["facts"]["cough"]["state"], "present")
+
+    def test_neck_body_part_is_distinct_from_a_family_member(self):
+        own = self.chat("Cổ tui đau khi xoay đầu.")
+        self.assertEqual(own["facts"]["neck_pain"]["state"], "present")
+        other = self.chat("Cô tui bị sốt.")
+        self.assertNotIn("fever", other["facts"])
+        self.assertEqual(other["language_entities"][0]["experiencer"], "other")
+
+    def test_sweating_verb_and_conjunction_remain_distinct_after_folding(self):
+        mild = self.chat("Tui đau ngực, chưa vã mồ hôi.")
+        self.assertFalse(mild["urgent"])
+        self.assertEqual(mild["facts"]["sweating"]["state"], "absent")
+        active = self.chat("Giờ vã mồ hôi như tắm, vẫn tức nặng ngực.")
+        self.assertIn("chest_pain_with_sweating", active["safety"]["flags"])
+        self.assertEqual(active["results"], [])
+        sweating = next(m for m in active["language_entities"] if m["code"] == "sweating")
+        self.assertEqual(sweating["evidence"], "vã mồ hôi")
+
+    def test_bare_hong_before_quality_does_not_confirm_a_symptom(self):
+        unclear = self.chat("Tui thấy hong rat lắm.")
+        self.assertNotIn("sore_throat", unclear["facts"])
+        literal = self.chat("Họng rát nhiều.")
+        self.assertEqual(literal["facts"]["sore_throat"]["state"], "present")
+
+    def test_possessive_chest_complaint_preserves_negation_and_safety(self):
+        absent = self.chat("Ngực của tui hổng đau. Tui đổ mồ hôi.")
+        self.assertEqual(absent["facts"]["chest_pain"]["state"], "absent")
+        self.assertFalse(absent["urgent"])
+        active = self.chat("Ngực tui đang bị tức.")
+        self.assertEqual(active["facts"]["chest_pain"]["state"], "present")
+        self.assertIn("chest_pain_with_sweating", active["safety"]["flags"])
+
+    def test_possessive_self_clause_separates_family_safety_signs(self):
+        result = self.chat("Em tôi toát mồ hôi, còn ngực tôi thì đau.")
+        self.assertFalse(result["urgent"])
+        self.assertEqual(result["facts"]["chest_pain"]["state"], "present")
+        self.assertNotIn("sweating", result["facts"])
+        separate = self.chat("Chị tôi toát mồ hôi, còn ngực của tôi đang tức.")
+        self.assertFalse(separate["urgent"])
+        self.assertEqual(separate["facts"]["chest_pain"]["state"], "present")
+        self.assertNotIn("sweating", separate["facts"])
+
     def test_measured_temperature_from_acute_source_takes_priority(self):
         # Acute Inflammations, source row 108.
         result = self.chat("Nhiệt độ đo được là 41,1 độ C. Tôi không bị buồn nôn. "
