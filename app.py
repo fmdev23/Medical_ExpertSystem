@@ -46,6 +46,7 @@ from chatbot import (FIELDS, INFORMATIONAL_INTENTS, MENTAL_CONTEXT_SIGNS, assess
 from diagnosis import local_model
 from diagnosis_data import DEMO_LABELS
 from knowledge_base import get_knowledge_status
+from medical_entities import find_entities
 from nlp import extract_symptoms_with_context, fold_text, format_temperature, split_subject_reports, symptoms_to_vietnamese
 from safety import assess_safety, emergency_reply
 from storage import Store
@@ -323,12 +324,16 @@ def chat():
     save_session(conv)
     def event(item):
         return "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
+    literal_entities = find_entities(original_message)
+    if message == original_message:
+        literal_entities.extend(understood.get("mentions", ()))
     events = [event(dict(type="meta", symptoms=display, denied=denied, resolved=resolved,
                          urgent=guard["urgent"], safety=guard, uncertain=inference["uncertain"],
                          unknown=symptoms_to_vietnamese(conv.get("unknown_symptoms",[])),
                          turn=conv["turn_count"], intent="symptom", conversation_intent=conversational_intent,
                          llm_fallback=wording["status"]=="fallback",processing=processing,
                          followup=followup, pending_question=conv.get("pending_question"), facts=conv["facts"],
+                         language_entities=literal_entities,
                          reported_conditions=reported_condition_views(conv, definitions))),
               event(dict(type="text",content=reply)), event(dict(type="done",results=summaries))]
     return Response(iter(events), content_type="text/event-stream; charset=utf-8", headers={"Cache-Control":"no-cache", "X-Accel-Buffering":"no"})

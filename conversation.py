@@ -157,8 +157,12 @@ def understand_turn(text, conv, method="dictionary", *, excluded_terms=()):
 def merge_facts(conv, result):
     """Maintain one canonical state per concept; views are derived, never parallel."""
     states = [("present", "confirmed"), ("absent", "denied"), ("resolved", "resolved"), ("unknown", "unknown")]
+    past_only = {m["code"] for m in result.get("mentions", ())
+                 if m.get("temporal") == "past" and m["state"] == "unknown"}
     for state, key in states:
         for code in result.get(key, []):
+            if state == "unknown" and code in past_only and code in conv["facts"]:
+                continue
             conv["facts"][code] = {"state": state, "turn": conv["turn_count"]}
             if state == "present":
                 conv["intensities"][code] = result.get("intensities", {}).get(code, 1.0)

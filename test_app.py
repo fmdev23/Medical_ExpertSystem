@@ -518,6 +518,28 @@ class ChatTests(unittest.TestCase):
                 if waiting.is_set():
                     self.assertTrue(finished.wait(1))
 
+    def test_original_offsets_and_linguistic_entities(self):
+        message = "Tui đang ho và đau họng, có đọc chữ paracetamol."
+        reply = self.chat(message)
+        terms = {m["code"]: m for m in reply["language_entities"]}
+        for code, literal in (("cough", "ho"), ("sore_throat", "đau họng"), ("paracetamol", "paracetamol")):
+            start, end = terms[code]["span"]
+            self.assertEqual(message[start:end], literal)
+        self.assertNotIn("paracetamol", reply["facts"])
+
+    def test_past_statement_cannot_erase_current_sign(self):
+        self.chat("Tui đang ho.")
+        past = self.chat("Hôm qua tui cũng có ho.")
+        self.assertEqual(past["facts"]["cough"]["state"], "present")
+        result = self.chat("Hôm qua có ho nhưng nay hết rồi.")
+        self.assertEqual(result["facts"]["cough"]["state"], "resolved")
+
+    def test_tfidf_candidate_requires_confirmation(self):
+        result = self.chat("Tui thay dau hogn khi nuot.")
+        self.assertNotIn("sore_throat", result["facts"])
+        self.assertEqual(result["pending_question"]["symptom"], "sore_throat")
+        self.assertEqual(self.chat("Có.")["facts"]["sore_throat"]["state"], "present")
+
     def test_invalid_requests_and_environment_loading(self):
         self.assertEqual(self.client.post("/api/chat",json={"message":None}).status_code,400)
         self.assertEqual(self.client.post("/api/chat",json={"message":"ho"},headers={"Origin":"https://example.invalid"}).status_code,403)

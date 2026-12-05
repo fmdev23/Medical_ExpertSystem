@@ -119,7 +119,7 @@ def tabular_inputs(dataset, rng, *, all_rows=False):
         }
 
 
-def serve(run_dir, *, all_rows=False, dialogues_only=False):
+def serve(run_dir, *, all_rows=False, dialogues_only=False, dialogue_split="all"):
     import diagnosis
     import knowledge_base
     from werkzeug.serving import make_server
@@ -140,7 +140,7 @@ def serve(run_dir, *, all_rows=False, dialogues_only=False):
         }
     from scripts.evaluate_dialogue import load_scenarios
 
-    dialogues = load_scenarios()[1] if all_rows or dialogues_only else []
+    dialogues = load_scenarios(dialogue_split)[1] if all_rows or dialogues_only else []
 
     diagnosis.ARTIFACT = run_dir / "ddxplus_best.joblib"
     knowledge_base.MEDQUAD_REFERENCES = run_dir / "extensions/medquad_references.json"
@@ -176,7 +176,8 @@ def serve(run_dir, *, all_rows=False, dialogues_only=False):
                     "model": model["model"], "enabled_pathologies": sorted(model["policy"]),
                     "launcher_sha256": sha256_file(Path(__file__)),
                     "web_code_sha256": {name: sha256_file(ROOT / name) for name in (
-                        "app.py", "chatbot.py", "nlp.py", "conversation.py", "safety.py", "storage.py",
+                     "app.py", "chatbot.py", "nlp.py", "conversation.py", "safety.py", "storage.py",
+                     "nlp_text.py", "medical_entities.py", "symptom_ranking.py", "assertion_model.py",
                         "templates/index.html", "static/app.js", "static/style.css", "static/yai-refresh.css",
                     )},
                 }, ensure_ascii=False), flush=True)
@@ -192,6 +193,8 @@ if __name__ == "__main__":
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--all", action="store_true", help="Send every eligible source row and existing dialogue")
     scope.add_argument("--dialogues-only", action="store_true", help="Replay the existing dialogue scenarios")
+    scope.add_argument("--nlp-v2", action="store_true", help="Replay NLP v2 dialogue regressions")
     args = parser.parse_args()
     os.environ["DIAGNOSIS_MODEL"] = "auto"
-    serve(args.run_dir.resolve(), all_rows=args.all, dialogues_only=args.dialogues_only)
+    serve(args.run_dir.resolve(), all_rows=args.all, dialogues_only=args.dialogues_only or args.nlp_v2,
+          dialogue_split="nlp_v2" if args.nlp_v2 else "all")

@@ -1,4 +1,4 @@
-// Run with node scripts/check_chrome.mjs <training-output-dir> [--all | --dialogues-only] [--headed].
+// Run with node scripts/check_chrome.mjs <training-output-dir> [--all | --dialogues-only | --nlp-v2] [--headed].
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -193,12 +193,14 @@ async function recordDialogue(page, base, dialogue) {
 
 async function main() {
   const [directory, ...flags] = process.argv.slice(2);
-  if (!directory || flags.some(flag => !['--all', '--dialogues-only', '--headed'].includes(flag))) {
-    throw new Error('Usage: node scripts/check_chrome.mjs <training-output-dir> [--all | --dialogues-only] [--headed]');
+  if (!directory || flags.some(flag => !['--all', '--dialogues-only', '--nlp-v2', '--headed'].includes(flag))
+      || flags.filter(flag => ['--all', '--dialogues-only', '--nlp-v2'].includes(flag)).length > 1) {
+    throw new Error('Usage: node scripts/check_chrome.mjs <training-output-dir> [--all | --dialogues-only | --nlp-v2] [--headed]');
   }
   const runDir = resolve(directory);
   const all = flags.includes('--all');
-  const dialoguesOnly = flags.includes('--dialogues-only');
+  const nlpV2 = flags.includes('--nlp-v2');
+  const dialoguesOnly = flags.includes('--dialogues-only') || nlpV2;
   const headless = !flags.includes('--headed');
   const screenshotDir = join(runDir, 'chrome');
   await mkdir(screenshotDir, { recursive: true });
@@ -208,7 +210,7 @@ async function main() {
   const startedAt = new Date().toISOString();
   const scriptArgs = ['-B', '-u', '-m', 'scripts.chrome_source_cases', runDir];
   if (all) scriptArgs.push('--all');
-  if (dialoguesOnly) scriptArgs.push('--dialogues-only');
+  if (dialoguesOnly) scriptArgs.push(nlpV2 ? '--nlp-v2' : '--dialogues-only');
   const server = spawn(join(root, '.venv', 'Scripts', 'python.exe'), scriptArgs, {
     cwd: root, windowsHide: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
   });
@@ -255,6 +257,12 @@ async function main() {
         const initial = await openSession(page, base);
         assert.equal(initial.turn, 0, 'Each worker starts with a fresh session');
         for (let index = worker; index < cases.length; index += workerCount) {
+          if (!training.flask_testing && index !== worker) {
+            // Separate source cases without spending a second POST per row.
+            // The two-turn session still exercises the actual reset control.
+            await context.clearCookies();
+            assert.equal((await openSession(page, base, true)).turn, 0);
+          }
           const record = cases[index];
           const observation = { ...record, turns: [] };
           try {
@@ -286,7 +294,9 @@ async function main() {
           }
           if (all && completed % 250 === 0) console.log('Source rows: ' + completed + '/' + cases.length);
           errors.length = 0;
-          if (await page.locator('#messages .user-bubble').count()) await resetSession(page, base);
+          if (training.flask_testing && await page.locator('#messages .user-bubble').count()) {
+            await resetSession(page, base);
+          }
         }
         for (let index = worker; index < dialogues.length; index += workerCount) {
           const dialogue = dialogues[index];

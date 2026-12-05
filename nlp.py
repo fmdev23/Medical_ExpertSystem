@@ -466,6 +466,9 @@ SYMPTOM_DISPLAY: Dict[str, str] = {
 }
 
 
+from nlp_text import TextView, dialect_view, search_key, search_view
+
+
 def normalize_text(text: str) -> str:
     text = text.lower().strip()
     text = re.sub(r"\s+", " ", text)
@@ -476,13 +479,11 @@ def normalize_text(text: str) -> str:
 
 def fold_text(text: str) -> str:
     """Accent-insensitive search key, never a replacement for the original quote."""
-    import unicodedata
-    text = unicodedata.normalize("NFD", text.lower().replace("đ", "d"))
-    return "".join(c for c in text if unicodedata.category(c) != "Mn")
+    return search_key(text)
 
 
 def fold_assertions(text: str) -> str:
-    text = re.sub(r"\b(?:hông|hổng|hok|hem)\b", "không", text, flags=re.I)
+    text = re.sub(r"\b(?:hổng|hok|hem|hông(?!\s+(?:lưng|trái|phải)\b))\b", "không", text, flags=re.I)
     text = re.sub(r"\bđâu có\b", "không có", text, flags=re.I)
     return re.sub(r"\bhong (?=co\b|bi\b|mac\b|con\b|ro\b|biet\b|chac\b)", "khong ", fold_text(text))
 
@@ -597,18 +598,21 @@ def _context_patterns():
     return patterns
 
 
-def assertion_clauses(folded):
+def _assertion_views(folded):
     """Retain negation across a coordinated list and skip hypothetical sentences."""
     reset = r"\s*(?:toi|tui|minh|em|dang|van|chi|co|bi)\b"
     negative = (r"\s*(?:(?:toi|tui|minh|em)\s+)?"
                 r"(khong(?: con| co| bi)?|chua(?: ro| biet)?|chang|da het|het|da khoi)\b")
     boundaries = r"\b(?:nhung|ma|(?:cho|chu)(?=\s+khong\b)|hien tai|hien|bay gio|sau do|(?<!khong )con)\b"
-    quoted_term = r"\b(?:doc|nghe|thay) (?:(?:tren mang|tren bao|trong bai(?: viet)?) )?(?:thay )?(?:chu|cum tu|thuat ngu)\b"
-    for sentence in re.split(r"[;.!?]", folded):
-        current = re.split(r"\b(?:neu|gia su)\b", sentence, maxsplit=1)[0]
-        for segment in re.split(r"," + "|" + boundaries, current):
+    quoted_term = (r"\b(?:doc|nghe|thay) (?:(?:tren mang|tren bao|trong bai(?: viet)?) )?(?:thay )?"
+                   r"(?:chu|cum tu|thuat ngu|nguoi ta noi|noi rang)\b")
+    hypothetical = r"\b(?:neu|gia su|vi du|chang han|gia dinh|mai lo)\b"
+    for sentence in folded.split(r"[;.!?]"):
+        current = next(sentence.split(hypothetical, maxsplit=1))
+        for segment in current.split(r"," + "|" + boundaries):
             inherited = ""
-            for clause in re.split(r"\bva\b", segment):
+            for view in segment.split(r"\bva\b"):
+                clause = view.text
                 if re.search(quoted_term, clause):
                     inherited = ""
                     continue
@@ -617,10 +621,15 @@ def assertion_clauses(folded):
                 if cue and not uncertain_cause:
                     inherited = cue[1]
                 elif inherited and not re.match(reset, clause) and not uncertain_cause:
-                    clause = inherited + " " + clause
+                    view = view.sub(r"^", inherited + " ")
                 else:
                     inherited = ""
-                yield clause
+                yield view
+
+
+def assertion_clauses(folded):
+    for clause in _assertion_views(TextView.from_text(folded)):
+        yield clause.text
 
 
 def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = False, excluded_terms=()) -> Dict:
@@ -629,29 +638,38 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
     This deterministic baseline is deliberately conservative about hypothetical
     statements and other people. It does not infer symptoms from disease names.
     """
-    norm = normalize_text(text)
+    original = TextView.from_text(text)
+    norm = original.sub(r"\s+", " ").sub(r"([,;.!?])", r" \1 ")
     # Keep the body part and sign adjacent in ordinary possessive phrases.
-    norm = re.sub(r"\b(mũi|họng|lưng|mắt|tai) (?:tôi|tui|mình) (?:bị )?(?=chảy nước\b|đau\b|đỏ\b|rát\b)", r"\1 ", norm)
-    # Keep "nó" distinct from the English negation "no".
-    folded = "".join(part if part == "nó" else fold_assertions(part)
-                     for part in re.split(r"(\bnó\b)", norm))
-    folded = re.sub(r"\b(?:khong chi|chang nhung)\s+", "", folded)
+    norm = norm.sub(r"\b(mũi|họng|lưng|mắt|tai|cổ) (?:tôi|tui|mình) (?:bị )?(?=chảy nước\b|đau\b|đỏ\b|rát\b)", r"\1 ")
+    # Disambiguate Vietnamese “nó” from the spelling of English negation.
+    folded = search_view(dialect_view(norm.sub(r"\bnó\b", "n0"))).sub(r"\b(?:khong chi|chang nhung)\s+", "")
     empty = {"confirmed": [], "denied": [], "resolved": [], "unknown": [], "intensities": {}, "mentions": []}
-    if not allow_other_subject and OTHER_PERSON.search(subject_text(norm)):
+    if not allow_other_subject and OTHER_PERSON.search(subject_text(norm.text)):
         return {**empty, "needs_subject_confirmation": True,
                 "subject_symptoms": extract_symptoms_with_context(text, allow_other_subject=True, excluded_terms=excluded_terms)}
     by_code = {}
-    for clause in assertion_clauses(folded):
+    for view in _assertion_views(folded):
+        clause = view.text
         if not clause.strip():
             continue
         if re.search(r"\b(?:muon hoi|hoi ve|la gi|trieu chung cua|gia su|neu|gia dinh)\b", clause):
             continue
-        clause = re.split(r"\b(?:co phai|co the bi|bi (?:benh|binh) gi)\b", clause, maxsplit=1)[0]
+        view = next(view.split(r"\b(?:co phai|co the bi|bi (?:benh|binh) gi)\b", maxsplit=1))
+        clause = view.text
         candidates = []
         for code, key, pattern in _context_patterns():
             if key in excluded_terms:
                 continue
             for match in pattern.finditer(clause):
+                span = view.span(*match.span())
+                literal = original_text(text, span)
+                if key == "ho" and literal != "ho":
+                    continue
+                if key == "co dau" and literal in {"có đau", "co dau"}:
+                    continue
+                if key == "cung co" and literal in {"cũng có", "cung co"}:
+                    continue
                 candidates.append((match.start(), match.end(), code, key))
         # Pain descriptions may name the head after a quality/location phrase.
         # Restrict the intervening words so chest/finger pain is not mapped here.
@@ -659,7 +677,7 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                       r"\s+(?:o\s+)?(?:vung\s+)?(?:dau(?!\s+(?:ngon|goi|nguc))|tran|thai duong)(?!\w)")
         for match in re.finditer(head_pattern,clause):
             candidates.append((match.start(),match.end(),"headache",match[0]))
-        if not candidates and re.search(r"\b(?:thay|cam giac|nuot|dau|nhuc|nhoi)\b", clause):
+        if not candidates and re.search(r"\b(?:thay|cam giac|nuot|dau|nhuc|nhoi|co hong|ret|reu rao)\b", clause):
             empty["unparsed_complaint"] = True
         candidates.sort(key=lambda item: (-(item[1]-item[0]), item[0], item[2]))
         accepted = []
@@ -682,9 +700,10 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
             if question_about_sign or re.search(r"\b(?:khong ro|chua ro|khong chac|khong biet|chua biet|chang ro|chang chac|chang biet|co le|hinh nhu)\b", uncertainty):
                 state = "unknown"
             elif (re.search(r"\b(?:da het|het|khong con|da khoi)\b", prefix)
+                  or (re.search(r"\bkhong\b", prefix) and re.match(r"\s+nua\b", suffix))
                   or re.match(r"\s+(?:da het|het roi|dut roi|khoi roi)\b", suffix)):
                 state = "resolved"
-            elif re.search(r"\b(?:truoc day|hom qua)\b", prefix) and not re.search(r"\btu (?:bua )?(?:hom qua|truoc)\b", prefix):
+            elif _past_mention(prefix, suffix):
                 state = "unknown"
             elif (re.search(r"\b(?:khong|chang|chua|no|not|without)\b", uncertainty)
                   or re.fullmatch(r"\s+(?:la|thi) (?:khong|chua) co(?: (?:nghen|nhe|nha|dau))?\s*", suffix)):
@@ -700,8 +719,20 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                     break
             if code == "shortness_of_breath" and key in {"tho khong noi", "tho khong duoc", "tho khong ra hoi", "khong tho noi", "khong tho duoc"}:
                 intensity = max(intensity, 1.2)
-            by_code[code] = {"code": code, "state": state, "intensity": intensity, "evidence": clause.strip(),
-                             "context": clause[:begin] + " [SYM] " + clause[finish:]}
+            if re.search(r"\bqua troi\b", suffix):
+                intensity = max(intensity, 1.15)
+            span = view.span(begin, finish)
+            by_code[code] = {"code": code, "state": state, "intensity": intensity, "evidence": text[slice(*span)] if span else "",
+                             "context": clause[:begin] + " [SYM] " + clause[finish:], "span": span,
+                             "normalized_span": (begin, finish), "match_text": clause[begin:finish],
+                             "entity_type": "SYMPTOM", "method": "dictionary_or_rule",
+                             "confidence": None, "experiencer": "other" if allow_other_subject else "self",
+                             "temporal": "past" if _past_mention(prefix, suffix) else "current",
+                             "severity": "high" if intensity > 1 else "low" if intensity < 1 else "unspecified"}
+    if len(by_code) == 1 and re.search(r"\b(?:nhung|con) (?:hom )?nay (?:da )?(?:het|khoi)(?: roi)?\s*[.!?]?\s*$", folded.text):
+        mention = next(iter(by_code.values()))
+        if mention["temporal"] == "past" and mention["state"] in {"present", "unknown"}:
+            mention["state"] = "resolved"
     # Fever levels refer to one observation; a newer general denial also clears high fever.
     if "high_fever" in by_code and by_code["high_fever"]["state"] == "present" and "fever" not in by_code:
         by_code["fever"] = {**by_code["high_fever"], "code": "fever"}
@@ -717,6 +748,17 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
         else:
             result["unknown"].append(code)
     return result
+
+
+def original_text(text, span):
+    import unicodedata
+    return unicodedata.normalize("NFC", text[slice(*span)]).casefold() if span else ""
+
+
+def _past_mention(prefix, suffix):
+    history = r"\b(?:truoc day|hom qua|hom truoc)\b"
+    continuing = r"\b(?:van|tu (?:bua )?(?:hom qua|truoc|hom truoc))\b"
+    return bool(re.search(history, prefix + " " + suffix) and not re.search(continuing, prefix + " " + suffix))
 
 
 def extract_symptoms(text: str) -> List[str]:

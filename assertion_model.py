@@ -110,10 +110,10 @@ def load_assertion(method, version):
     return artifact
 
 
-def analyse(text, method="dictionary"):
+def analyse(text, method="dictionary", *, extraction=None):
     if method not in METHODS:
         raise ValueError("Unknown analysis method")
-    base = extract_symptoms_with_context(text)
+    base = extract_symptoms_with_context(text) if extraction is None else extraction
     fields = [("confirmed","present"),("denied","absent"),("resolved","resolved"),("unknown","unknown")]
     if method == "dictionary":
         return {"status":"ready","labels":{c:s for f,s in fields for c in base.get(f,[])},

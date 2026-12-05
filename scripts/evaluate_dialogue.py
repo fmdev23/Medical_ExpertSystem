@@ -33,6 +33,9 @@ def generalization_cases(profiles):
 
 
 def load_scenarios(split="all"):
+    if split == "nlp_v2":
+        path = ROOT / "data/nlp_v2_dialogues.json"
+        return {"scope": "NLP v2 engineering dialogues; no clinical labels"}, json.loads(path.read_text("utf-8"))
     suite = json.loads((ROOT / "data/dialogue_cases.json").read_text("utf-8"))
     suite["generalization"].extend(generalization_cases(suite["generalization_matrix"]))
     selected = SPLITS if split == "all" else (split,)
@@ -179,7 +182,7 @@ def run_chrome(scenarios, path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split", choices=(*SPLITS, "all"), required=True)
+    parser.add_argument("--split", choices=(*SPLITS, "all", "nlp_v2"), required=True)
     parser.add_argument("--model", choices=("auto", "disabled"), default="auto")
     parser.add_argument("--project", type=Path, default=ROOT)
     parser.add_argument("--output", type=Path)

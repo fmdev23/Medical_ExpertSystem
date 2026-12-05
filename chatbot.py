@@ -363,7 +363,7 @@ def understand_automatic(text, conv, base=None):
         return result
     labels={code:state for state,field in FIELDS.items() for code in base.get(field,[])}
     from assertion_model import analyse
-    learned=analyse(text,"ml")
+    learned = analyse(text, "ml", extraction=base) if base.get("mentions") else {"status": "not_needed"}
     if learned["status"]=="ready":
         for item in learned["extraction"].get("mentions",[]):
             state, code, context = item["state"], item["code"], item["context"]
@@ -387,7 +387,15 @@ def understand_automatic(text, conv, base=None):
             if code not in conv["facts"]:
                 result["language_suggestions"] = [code]
                 local = {"status": "not_needed", "provider": "dictionary", "reason": "local_clarification"}
-        elif order[0] != "knowledge_base" and (candidates or cloud_enabled):
+        elif not cloud_enabled:
+            from symptom_ranking import clarification_candidate
+            candidate = clarification_candidate(text, labels.keys() | conv["facts"].keys())
+            if candidate:
+                result["language_suggestions"] = [candidate["code"]]
+                local = {"status": "not_needed", "provider": "char_tfidf", "reason": "local_clarification"}
+            elif order[0] == "lmstudio" and candidates:
+                local = parse_message(text, conv.get("messages", []), conv.get("pending_question"), known=labels)
+        elif cloud_enabled:
             local = parse_message(text, conv.get("messages", []), conv.get("pending_question"), known=labels)
         language_ms = round((monotonic() - started) * 1000)
     if local["status"]=="ready":

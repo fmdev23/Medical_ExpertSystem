@@ -1,0 +1,35 @@
+[
+  {"id":"flank-then-correction","style":"western","turns":[
+    {"text":"Tui đau hông lưng.", "facts":{"flank_pain":"present"}},
+    {"text":"À hông, tui hổng có đau hông lưng, mà đang đau họng.", "facts":{"flank_pain":"absent","sore_throat":"present"}},
+    {"text":"Tóm tắt giùm tui nghen.", "intent":"summary","facts":{"flank_pain":"absent","sore_throat":"present"}}
+  ]},
+  {"id":"history-and-recovery","style":"western","turns":[
+    {"text":"Tui đang ho.", "facts":{"cough":"present"}},
+    {"text":"Hôm qua tui cũng có ho.", "facts":{"cough":"present"}},
+    {"text":"Hôm qua có ho nhưng nay hết rồi.", "facts":{"cough":"resolved"}},
+    {"text":"Dạ.", "intent":"acknowledgement","facts":{"cough":"resolved"}}
+  ]},
+  {"id":"typo-confirmation","style":"western","turns":[
+    {"text":"Tui thay dau hogn khi nuot.", "facts":{},"question":"sore_throat"},
+    {"text":"Hỏi chi vậy?", "intent":"explanation","facts":{}},
+    {"text":"Hổng rõ.", "facts":{"sore_throat":"unknown"}},
+    {"text":"Tui bị đau họng thiệt rồi.", "facts":{"sore_throat":"present"}}
+  ]},
+  {"id":"example-and-current-danger","style":"western","turns":[
+    {"text":"Cho tui hỏi ví dụ đau ngực kèm khó thở thì sao?", "facts":{},"no_result":true},
+    {"text":"Tui đang đau ngực kèm khó thở.", "facts":{"chest_pain":"present","shortness_of_breath":"present"},"urgent":true,"no_result":true},
+    {"text":"Cũng vậy.", "facts":{"chest_pain":"present","shortness_of_breath":"present"},"urgent":true,"no_result":true}
+  ]},
+  {"id":"three-subject-transitions","style":"western","turns":[
+    {"text":"Má tui bị sốt, còn tui thì đau họng.", "facts":{"sore_throat":"present"}},
+    {"text":"Ba tui bị ho. Riêng tui hổng có sốt.", "facts":{"sore_throat":"present","fever":"absent"}},
+    {"text":"Tui không đau họng nữa.", "facts":{"sore_throat":"resolved","fever":"absent"}}
+  ]},
+  {"id":"named-entities-without-assumptions","style":"standard","turns":[
+    {"text":"Có.", "facts":{}},
+    {"text":"Tôi muốn hỏi về xét nghiệm PCR.", "facts":{},"intent":"information"},
+    {"text":"Tên ghi trên hộp là paracetamol.", "facts":{}},
+    {"text":"Nếu bị cúm thì sao?", "facts":{},"reported":{}}
+  ]}
+]
