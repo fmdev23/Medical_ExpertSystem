@@ -59,6 +59,9 @@ def local_model():
 
 
 def assess_with_model(conv):
+    age = conv.get("profile", {}).get("age")
+    if age is None or age < 18:
+        return None
     bundle = local_model()
     if bundle is None:
         return None

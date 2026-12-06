@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from time import monotonic
 
-from conversation import ACTIVE_REPORTS, FACT_STATE_LABELS, dialogue_phrase, reported_condition_views
+from conversation import ACTIVE_REPORTS, FACT_STATE_LABELS, dialogue_phrase, reported_condition_views, stated_age
 from knowledge_base import medquad_reference
 from nlp import (
     extract_symptoms_with_context, factual_text, fold_text, format_temperature, measured_temperature,
@@ -51,11 +51,13 @@ def _profile_matches(profile, choices):
 def contextual_assessment(conv, excluded=()):
     """Match and rank sourced patterns from current facts, independent of turn order."""
     profile = conv["profile"]
-    if profile.get("age", 18) < 18:
-        return None
+    age = profile.get("age")
+    adult = age is not None and age >= 18
     present = set(conv["confirmed_symptoms"])
     topics = {code: topic for topic in guidance() for code in topic["diseases"]}
     matches = []
+    interview = None
+    adult_match_needs_age = False
     for rule in guidance_data()["assessment_rules"]:
         required = set(rule["required"])
         any_signs = set(rule.get("any", ()))
@@ -74,7 +76,18 @@ def contextual_assessment(conv, excluded=()):
         if "high_fever" in signs and "fever" in signs:
             signs.remove("fever")
         priority = bool(rule.get("priority") or _profile_matches(profile, rule.get("priority_profile", {}))
-                        or profile.get("age", 18) >= rule.get("priority_age", float("inf")))
+                        or (age is not None and age >= rule.get("priority_age", float("inf"))))
+        if not adult:
+            # Preserve the existing referral signal without applying the adult disease ranking.
+            if priority:
+                return {"results": [], "uncertain": True, "gap": 0, "priority": True,
+                        "referral_sources": sources, "diagnosis": {"provider": "knowledge_base",
+                        "status": "referral_only", "action": "same_day"}}
+            if age is None and rule["disease"] not in excluded:
+                adult_match_needs_age = True
+                if rule.get("question") and rule["question"]["symptom"] not in conv["facts"]:
+                    interview = rule["question"]
+            continue
         if not priority and rule["disease"] in excluded:
             continue
         result = {"disease": rule["disease"], "family": rule["family"], "name_vi": name, "confidence": None,
@@ -84,6 +97,10 @@ def contextual_assessment(conv, excluded=()):
         strength = len(required) + bool(any_signs) + bool(profile_any)
         matches.append((priority, strength, len(signs), rule, result, topic, core))
     if not matches:
+        if adult_match_needs_age:
+            return {"results": [], "uncertain": True, "gap": 0, "interview_question": interview,
+                    "needs_age": not interview,
+                    "diagnosis": {"provider": "not_requested", "status": "age_unknown"}}
         return None
     matches.sort(key=lambda match: (-match[0], -match[1], -match[2], match[3]["id"]))
     priority, _, _, rule, result, topic, _ = matches[0]
@@ -118,7 +135,7 @@ def assess_case(conv):
         if report["state"] in ACTIVE_REPORTS and code in definitions:
             excluded.update([code, *definitions[code].get("related", ())])
     inference = contextual_assessment(conv, excluded)
-    if not inference or inference["priority"]:
+    if not inference or not inference["results"] or inference["priority"]:
         return inference
     from diagnosis import DEMO_LABELS, assess_with_model
     primary = inference["results"][0]
@@ -148,9 +165,12 @@ def detail_duration(text):
             first = f"{first} {end}"
         return " ".join(part for part in (first, period, ending) if part)
     relative = re.search(
-        r"\b(?:từ (?:bữa )?(?:hôm qua|tối qua|sáng nay|hôm nay)|"
+        r"\b(?:từ (?:bữa )?(?:hôm qua|tối qua|sáng nay|hôm nay|sáng|trưa|chiều|tối)|"
         r"hổm rày|bữa giờ|bữa nay|sáng nay|tối qua)\b", text, re.I
     )
+    if relative:
+        return relative[0]
+    relative = re.search(r"\btu (?:sang|trua|chieu|toi)(?: nay| qua)?\b", fold_text(text))
     return relative[0] if relative else None
 
 
@@ -427,9 +447,12 @@ def update_profile(conv, text, understood=None):
     folded=fold_text(text)
     if (temperature := measured_temperature(text)) is not None:
         profile["temperature_c"] = temperature
-    age=re.search(r"\b(\d{1,3})\s+tuoi\b",folded)
-    if age and 0<int(age[1])<120:
-        profile["age"]=int(age[1])
+    pending = conv.get("pending_question") or {}
+    age = stated_age(text, bare=pending.get("field") == "age")
+    if age is not None:
+        profile["age"] = age
+        if pending.get("field") == "age":
+            conv["pending_question"] = None
     duration = detail_duration(text)
     pending = conv.get("pending_question") or {}
     if duration and pending.get("field") != "abdominal_duration":
@@ -535,14 +558,32 @@ def question_for_partial_match(conv, asked):
             "reason": "Thông tin này giúp đối chiếu các dấu hiệu đang có."}
 
 
-def next_question(conv,inference,language_suggestions=()):
+def next_question(conv, inference, language_suggestions=(), *, requested_assessment=False):
     """Ask one missing detail once; free text remains the normal input."""
     profile=conv.get("profile",{})
     asked = conv["asked_questions"]
     known_questions = {key.removeprefix("field:symptom:") for key in asked}
-    if profile.get("age", 18) < 18 or inference.get("priority") or len(asked) >= 3:
+    age = profile.get("age")
+    if (age is not None and age < 18) or inference.get("priority"):
         conv["pending_question"] = None
         return None
+    # The age question validates eligibility for an explicitly requested assessment.
+    # It can be asked once even after the symptom interview budget is exhausted.
+    if age is None and inference.get("needs_age") and (len(asked) < 3 or requested_assessment):
+        if (conv.get("pending_question") or {}).get("field") == "age" or "field:age" in asked:
+            return None
+        question = {"kind": "clarification", "field": "age", "text": "Bạn bao nhiêu tuổi để mình kiểm tra phạm vi đối chiếu?"}
+        conv["pending_question"] = question
+        asked.append("field:age")
+        return question
+    if len(asked) >= 3:
+        return None
+    if interview := inference.get("interview_question"):
+        if interview["symptom"] in asked:
+            return None
+        asked.append(interview["symptom"])
+        conv["pending_question"] = {**interview, "kind": "clarification"}
+        return conv["pending_question"]
     code, report = current_report(conv)
     unresolved = [name for name, item in conv.get("reported_conditions", {}).items()
                   if item["state"] in {"reported", "suspected"}]
@@ -629,9 +670,20 @@ def remember(conv, user, reply):
 
 
 def information_reply(text):
+    phrase = fold_text(text)
+    if re.search(r"\bkho tho\b", phrase):
+        return ("Khó thở có nhiều nguyên nhân. Nếu ai đó đang khó thở đến mức không nói thành lời "
+                "hoặc thấy ngực nặng, tức, hãy liên hệ cấp cứu ngay. Bạn đang hỏi để tìm hiểu hay "
+                "dấu hiệu này đang xảy ra?\n\n[Nguồn NHS](https://www.nhs.uk/symptoms/shortness-of-breath/)")
+    if re.search(r"\b(?:tu tu|tu sat|tu lam (?:hai|dau))\b", phrase):
+        return ("Nếu ai đó có thể làm hại bản thân ngay lúc này, hãy giúp họ liên hệ cấp cứu hoặc đến khoa cấp cứu. "
+                "Bạn đang hỏi để tìm hiểu hay đang lo cho một người cụ thể?\n\n"
+                "[Nguồn NHS](https://www.nhs.uk/nhs-services/mental-health-services/where-to-get-urgent-help-for-mental-health/)")
+    if re.search(r"\bhoi (?:ve )?suc khoe\b", phrase):
+        return "Bạn muốn tìm hiểu điều gì về sức khỏe? Bạn có thể nói tên chủ đề hoặc hỏi theo cách thường ngày."
     topics=mentioned_topics(text)[:2]
     if not topics:
-        return ("Mình chưa có nội dung nguồn đủ rõ cho chủ đề này. Bạn có thể kể triệu chứng đang gặp để mình hỗ trợ khoanh vùng và chuẩn bị thông tin trước khi khám.")
+        return "Phần tài liệu ngoại tuyến của mình chưa có mục đủ rõ cho câu hỏi này. Bạn có thể nói thêm phần bạn muốn tìm hiểu không?"
     replies = []
     for topic in topics:
         reply = f"**{topic['title']}:** {topic['description']}\n[Nguồn NHS]({topic['url']})"
@@ -739,7 +791,7 @@ def compose_reply(conv, inference, intent, text):
                       if other != code and item["turn"] == report["turn"] and item["state"] == "suspected"]
     if also_suspected:
         acknowledgement += " Bạn cũng đang cân nhắc " + ", ".join(also_suspected) + "."
-    if conv["profile"].get("age", 18) < 18:
+    if conv["profile"].get("age") is None or conv["profile"]["age"] < 18:
         return _assessment_reply(conv, inference, intent, text) + "\n\n" + acknowledgement
 
     if inference.get("priority"):
@@ -772,12 +824,19 @@ def _assessment_reply(conv, inference, intent, text):
         temperature = format_temperature(conv["profile"]["temperature_c"])
         return (f"**Nhiệt độ đã báo: {temperature}.** Nếu đây là số đo hiện tại, hãy liên hệ cơ sở y tế ngay để được đánh giá.\n\n"
                 "[Nguồn MedlinePlus](https://medlineplus.gov/ency/article/003090.htm)")
+    if inference.get("referral_sources"):
+        return ("Với các dấu hiệu đã kể, bạn nên liên hệ cơ sở y tế để được khám trong ngày. "
+                "Bạn có thể mang theo phần tóm tắt của phiên này.\n\n[Hướng dẫn tham khảo]("
+                + inference["referral_sources"][0] + ")")
     present=conv["confirmed_symptoms"]
     display=", ".join(symptoms_to_vietnamese(present))
     profile=conv.get("profile",{})
-    if profile.get("age",18)<18:
+    if profile.get("age") is not None and profile["age"] < 18:
         recorded = f"Mình ghi nhận {display}. " if display else ""
         return recorded + "Phạm vi hiện tại là người trưởng thành. Bạn hãy trao đổi với nhân viên y tế nhi khoa về tình trạng này."
+    if inference.get("needs_age"):
+        recorded = f"Mình đã ghi nhận {display}. " if display else ""
+        return recorded + "Phần đối chiếu theo bệnh của Y-AI chỉ áp dụng khi đã biết bạn là người trưởng thành."
     if not present:
         resolved=symptoms_to_vietnamese(conv.get("resolved_symptoms",[]))
         if (conv.get("pending_question") or {}).get("symptom"):

@@ -154,7 +154,7 @@ async function recordSource(page, base, record, index, observation) {
   observation.additional_facts = Object.fromEntries(Object.entries(meta.facts)
     .filter(([code]) => !(code in record.symptoms)).map(([code, fact]) => [code, fact.state]));
   if (record.profile) {
-    const caseData = await (await page.request.get(base + '/api/case')).json();
+    const caseData = await page.evaluate(() => requestJSON('/api/case'));
     observation.profile_differences = Object.entries(record.profile)
       .filter(([key, expected]) => caseData.profile[key] !== expected);
   }
@@ -177,15 +177,22 @@ async function recordSource(page, base, record, index, observation) {
   }
 }
 
-async function recordDialogue(page, base, dialogue) {
+async function recordDialogue(page, base, dialogue, explicitAdultAge) {
   const messages = [];
   const turns = [];
+  if (explicitAdultAge !== null) {
+    const text = 'Tôi ' + explicitAdultAge + ' tuổi.';
+    await submit(page, base, text, 0);
+    messages.push(text);
+    const stored = await page.evaluate(() => requestJSON('/api/case'));
+    assert.equal(stored.profile.age, explicitAdultAge, 'Explicit adult age was stored');
+  }
   for (const [index, expected] of dialogue.turns.entries()) {
     const { meta, reply, results } = await submit(page, base, expected.text, index);
     if (meta.intent === 'reset') messages.length = 0;
     else messages.push(expected.text);
     compareView(await view(page), messages, meta, results);
-    const stored = await (await page.request.get(base + '/api/case')).json();
+    const stored = await page.evaluate(() => requestJSON('/api/case'));
     turns.push({ meta, reply, results, profile: stored.profile, reported_conditions: stored.reported_conditions });
   }
   return { id: dialogue.id, style: dialogue.style, turns };
@@ -194,9 +201,12 @@ async function recordDialogue(page, base, dialogue) {
 async function main() {
   const [directory, ...flags] = process.argv.slice(2);
   const scopes = ['--all', '--dialogues-only', '--nlp-v2', '--nlp-v3'];
-  if (!directory || flags.some(flag => ![...scopes, '--headed'].includes(flag))
+  const adultArgs = flags.filter(flag => /^--adult-age=(?:[1-9]\d|1[01]\d|120)$/.test(flag));
+  const explicitAdultAge = adultArgs.length ? Number(adultArgs[0].split('=')[1]) : null;
+  if (!directory || flags.some(flag => ![...scopes, '--headed', '--source-age', ...adultArgs].includes(flag))
+      || adultArgs.length > 1 || (explicitAdultAge !== null && explicitAdultAge < 18)
       || flags.filter(flag => scopes.includes(flag)).length > 1) {
-    throw new Error('Usage: node scripts/check_chrome.mjs <training-output-dir> [--all | --dialogues-only | --nlp-v2 | --nlp-v3] [--headed]');
+    throw new Error('Usage: node scripts/check_chrome.mjs <training-output-dir> [--all | --dialogues-only | --nlp-v2 | --nlp-v3] [--headed] [--source-age] [--adult-age=30]');
   }
   const runDir = resolve(directory);
   const all = flags.includes('--all');
@@ -211,6 +221,7 @@ async function main() {
   const playwrightVersion = require(join(playwrightPath, 'package.json')).version;
   const startedAt = new Date().toISOString();
   const scriptArgs = ['-B', '-u', '-m', 'scripts.chrome_source_cases', runDir];
+  if (flags.includes('--source-age')) scriptArgs.push('--source-age');
   if (all) scriptArgs.push('--all');
   if (dialoguesOnly) scriptArgs.push(nlpV2 ? '--nlp-v2' : nlpV3 ? '--nlp-v3' : '--dialogues-only');
   const server = spawn(join(root, '.venv', 'Scripts', 'python.exe'), scriptArgs, {
@@ -303,7 +314,7 @@ async function main() {
         for (let index = worker; index < dialogues.length; index += workerCount) {
           const dialogue = dialogues[index];
           try {
-            checkedDialogues[index] = await recordDialogue(page, base, dialogue);
+            checkedDialogues[index] = await recordDialogue(page, base, dialogue, explicitAdultAge);
             assert.deepEqual(errors, []);
           } catch (error) {
             checkedDialogues[index] = { id: dialogue.id, error: error.message };
@@ -324,6 +335,7 @@ async function main() {
         user_agent: version.userAgent }, server: { base_url: base, status, provider: 'disabled', testing: training.flask_testing },
       code_sha256: createHash('sha256').update(await readFile(fileURLToPath(import.meta.url))).digest('hex'),
       web_code_sha256: webCode, training, coverage, session_checks: sessionChecks, screenshots,
+      engineering_age_preamble: explicitAdultAge,
       records: checked, dialogue_records: checkedDialogues,
     };
     await writeFile(join(runDir, 'chrome-results.json'), JSON.stringify(output, null, 2) + '\n', 'utf8');

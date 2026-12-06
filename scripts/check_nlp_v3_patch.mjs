@@ -45,7 +45,7 @@ try {
       assert.equal((await openSession(page, base)).turn, 0);
       for (const [index, row] of scenario.turns.entries()) {
         const answer = await submit(page, base, row.text, index);
-        const saved = await (await page.request.get(base + '/api/case')).json();
+        const saved = await page.evaluate(() => requestJSON('/api/case'));
         const actual = facts(answer.meta);
         assert.deepEqual(facts(saved), actual, 'Trạng thái SQLite');
         assert.deepEqual((await view(page)).messages, scenario.turns.slice(0, index + 1).map(t => t.text));

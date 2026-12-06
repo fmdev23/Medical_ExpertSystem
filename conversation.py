@@ -1,6 +1,6 @@
 """Conversation facts; explicit latest assertions override earlier states."""
 import re
-from nlp import assertion_clauses, extract_symptoms_with_context, fold_assertions, symptoms_to_vietnamese
+from nlp import assertion_clauses, extract_symptoms_with_context, factual_text, fold_assertions, symptoms_to_vietnamese
 
 
 REPORT_STATES = {
@@ -90,6 +90,41 @@ def dialogue_phrase(text):
     return re.sub(r"\s+(?:a|nha|nhe|nghen|nhe nha|ha|thoi)+$", "", folded)
 
 
+def stated_age(text, *, bare=False):
+    """Only current, self-scoped statements; numbers alone require an age question."""
+    report = factual_text(text)
+    phrase = dialogue_phrase(report)
+    if bare and not report.rstrip().endswith("?") and re.fullmatch(r"\d{1,3}", phrase):
+        age = int(phrase)
+        return age if age <= 120 else None
+    for part in re.split(r"[.,;!]|(?<=\?)|\b(?:nhung|hien tai|bay gio)\b", fold_assertions(report)):
+        match = re.match(r"\s*(?:(?:nam nay|nay|da|vua tron|tron)\s+)*(?:(?:toi|tui|minh|em|chau|con)"
+                         r"\s+(?:(?:nam nay|da|moi|vua tron|tron|duoc)\s+)*)?(\d{1,3})\s+tuoi\b", part)
+        if not match:
+            continue
+        tail = part[match.end():].strip()
+        ambiguous = re.match(r"(?:\?|\b(?:ha|chua|hay|hoac|hoi do|luc do|nam ngoai|nam sau|tro len|"
+                             r"(?:co )?dung khong|(?:co )?phai khong)\b)", tail)
+        if not ambiguous and int(match[1]) <= 120:
+            return int(match[1])
+    return None
+
+
+SHORT_ANSWERS = {
+    "confirmed": {"co", "dung", "dung roi", "vang", "yes", "co bi", "co luon", "cung co"},
+    "denied": {"khong", "no", "khong co", "hong", "hong co", "chua co"},
+    "resolved": {"da het", "het roi", "khong con", "da khoi", "dut roi", "hong con"},
+    "unknown": {"chua ro", "chua biet", "khong ro", "khong biet", "khong biet nua", "hong ro",
+                "hong biet", "hong biet nua", "khong nho nua", "hong nho nua"},
+}
+
+
+def short_answer_state(text):
+    phrase = re.sub(r"^da(?:\s*[,;]\s*|\s+)", "", dialogue_phrase(text))
+    phrase = re.sub(r"^(?:toi|tui|minh|em) ", "", phrase)
+    return next((state for state, choices in SHORT_ANSWERS.items() if phrase in choices), None)
+
+
 def dialogue_move(text):
     phrase = dialogue_phrase(text)
     phrase = re.sub(r"^(?:ua|da)(?:\s*[,;]\s*|\s+)(?=\S)", "", phrase)
@@ -111,15 +146,16 @@ def dialogue_move(text):
     return None
 
 
-def understand_turn(text, conv, method="dictionary", *, excluded_terms=()):
+def understand_turn(text, conv, method="dictionary", *, excluded_terms=(), allow_implicit=True):
     answer = fold_assertions(re.sub(r"^\s*dạ(?:\s*,\s*|\s+)", "", text, flags=re.I)).strip(" .!?…")
     answer = re.sub(r"^da\s*,\s*", "", answer)
     pending = conv.get("pending_question")
     recent_turn = max((fact["turn"] for fact in conv["facts"].values()), default=-1)
     other_subject_since = conv.get("last_other_report", -1) > recent_turn
     phrase = dialogue_phrase(answer)
-    if re.fullmatch(r"(?:(?:toi|tui|minh|em) )?(?:(?:toi gio|den gio|(?:hom |bua )?nay|gio|bay gio) )?"
-                    r"(?:(?:da )?het(?: han| tron)?|da khoi|dut)(?: roi)?", phrase):
+    if allow_implicit and re.fullmatch(
+            r"(?:(?:toi|tui|minh|em) )?(?:(?:toi gio|den gio|(?:hom |bua )?nay|gio|bay gio) )?"
+            r"(?:(?:da )?het(?: han| tron)?|da khoi|dut)(?: roi)?", phrase):
         active = [code for code, fact in conv["facts"].items()
                   if fact["turn"] == recent_turn and fact["state"] == "present"]
         if not other_subject_since and len(active) == 1 and conv["turn_count"] - recent_turn <= 4:
@@ -127,26 +163,16 @@ def understand_turn(text, conv, method="dictionary", *, excluded_terms=()):
             return {"resolved": active, "intensities": {}}
         if active or other_subject_since or phrase not in {"het roi", "da het", "da khoi", "dut roi"}:
             return {"ambiguous_reference": True, "intensities": {}}
-    answers = {
-        "confirmed": {"co", "dung", "dung roi", "vang", "yes", "co bi", "co luon", "cung co"},
-        "denied": {"khong", "no", "khong co", "hong", "hong co", "chua co"},
-        "resolved": {"da het", "het roi", "khong con", "da khoi", "dut roi", "hong con"},
-        "unknown": {"chua ro", "chua biet", "khong ro", "khong biet", "khong biet nua", "hong ro",
-                    "hong biet", "hong biet nua", "khong nho nua", "hong nho nua"},
-    }
     short=None
-    if pending and pending.get("symptom") and not other_subject_since:
+    if allow_implicit and pending and pending.get("symptom") and not other_subject_since:
         head=re.split(r"[,;]|\bnhung\b",answer,maxsplit=1)[0].strip()
-        short_phrase = re.sub(r"^(?:toi|tui|minh|em) ", "", dialogue_phrase(head))
-        for field,phrases in answers.items():
-            if short_phrase in phrases or short_phrase.removeprefix("da ") in phrases:
-                short=field
-                conv["pending_question"]=None
-                if answer==head:
-                    result={"confirmed":[],"denied":[],"resolved":[],"unknown":[],"intensities":{}}
-                    result[field]=[pending["symptom"]]
-                    return result
-                break
+        if short := short_answer_state(head):
+            conv["pending_question"] = None
+            if answer == head:
+                result = {state: [] for state in SHORT_ANSWERS}
+                result["intensities"] = {}
+                result[short] = [pending["symptom"]]
+                return result
     if method=="auto":
         from chatbot import understand_automatic
         result=understand_automatic(text,conv)
@@ -158,7 +184,7 @@ def understand_turn(text, conv, method="dictionary", *, excluded_terms=()):
         if analysis["status"]!="ready":
             return {"confirmed":[],"denied":[],"resolved":[],"unknown":[],"intensities":{},"model_error":analysis["status"]}
         result=analysis["extraction"]
-    codes=[code for field in answers for code in result.get(field,[])]
+    codes=[code for field in SHORT_ANSWERS for code in result.get(field,[])]
     if short and pending["symptom"] not in codes:
         result.setdefault(short,[]).append(pending["symptom"])
     if pending and pending.get("symptom") in codes:

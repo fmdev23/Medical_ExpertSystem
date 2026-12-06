@@ -1,6 +1,26 @@
 /* Conversation display and explicit research tools. */
 let sidebarOpen=false, activeController=null, requestVersion=0, resetting=false, lastStatus='Đang hoạt động';
 const byId=id=>document.getElementById(id);
+// sessionStorage survives reload; a duplicated tab may inherit its contents.
+async function claimTab(){
+  const newId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)), b=>b.toString(16).padStart(2,'0')).join('');
+  let id=sessionStorage.getItem('yai-tab') || newId();
+  if(navigator.locks){
+    while(!await new Promise((ready,reject)=>navigator.locks.request('yai-tab-'+id,{ifAvailable:true},lock=>{
+      ready(Boolean(lock));
+      if(lock)return new Promise(release=>window.addEventListener('pagehide',release,{once:true}));
+    }).catch(reject)))id=newId();
+  }else if(performance.getEntriesByType('navigation')[0]?.type!=='reload'){
+    id=newId();
+  }
+  sessionStorage.setItem('yai-tab',id);
+  return id;
+}
+let tabReady=claimTab();
+window.addEventListener('pageshow',event=>{if(event.persisted)tabReady=claimTab();});
+async function tabFetch(url,options={}){
+  return fetch(url,{...options,headers:{...options.headers,'X-YAI-Tab':await tabReady}});
+}
 function escapeHTML(value) { return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[c])); }
 function renderMarkdown(text) {
   return escapeHTML(text).replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,'<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
@@ -90,7 +110,7 @@ async function resetChat(){
   activeController?.abort();activeController=null;
   byId('sendBtn').disabled=true;setStatus('Đang làm mới');
   try{
-    const res=await fetch('/api/reset',{method:'POST'});if(!res.ok)throw new Error();
+    const res=await tabFetch('/api/reset',{method:'POST'});if(!res.ok)throw new Error();
     if(version!==requestVersion)return;
     byId('messages').replaceChildren();byId('userInput').value='';autoResize(byId('userInput'));updateFacts({});updateResults([]);updateFollowup(null);
     appendMessage('bot','Đã làm mới. Bạn hãy mô tả triệu chứng hiện tại.');closeSidebar();lastStatus='Đang hoạt động';setStatus(lastStatus);
@@ -120,7 +140,7 @@ async function sendMessage(){
     if(data.type==='done')updateResults(data.results||[]);
   };
   try{
-    const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text}),signal:controller.signal});
+    const response=await tabFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text}),signal:controller.signal});
     if(response.headers.get('content-type')?.includes('text/event-stream')){
       const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
       let completed = false;
@@ -143,7 +163,7 @@ async function sendMessage(){
       updateProcessing(data.processing);
       if(data.urgent)lastStatus='Cần ưu tiên đánh giá y tế';
       if(data.reply)appendMessage('bot',data.reply);
-      if(data.intent!=='greeting'&&data.intent!=='help'){updateFacts(data);updateFollowup(data.followup||null);}
+      if(data.intent!=='greeting'&&data.intent!=='help'){updateFacts(data);updateFollowup(data.pending_question??data.followup??null);}
       updateResults(data.results||[]);
     }
   } catch (error) {
@@ -163,7 +183,7 @@ async function sendMessage(){
 }
 async function requestJSON(url,data,headers={}){
   const options=data===undefined?{headers}:{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)};
-  const response=await fetch(url,options);const result=await response.json();if(!response.ok)throw new Error(result.reply||result.error||'Yêu cầu không thành công');return result;
+  const response=await tabFetch(url,options);const result=await response.json();if(!response.ok)throw new Error(result.reply||result.error||'Yêu cầu không thành công');return result;
 }
 byId('sidebarOverlay').addEventListener('click',()=>closeSidebar(true));
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&sidebarOpen)closeSidebar(true);});

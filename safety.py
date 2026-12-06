@@ -1,6 +1,73 @@
 """Deterministic research safety guard, not a clinically validated triage model."""
 import re
+import unicodedata
+from conversation import short_answer_state
 from nlp import assertion_clauses, fold_assertions
+from nlp_text import TextView, dialect_view, search_view
+
+
+SAFETY_QUESTION = "Ngay lúc này bạn có đang nghĩ đến việc làm đau bản thân không?"
+SELF_HARM = re.compile(
+    r"\b(?:(?:muon|sap|dinh|se|nghi minh se|nghi (?:den|toi)(?: viec)?|co (?:y dinh|y nghi)) "
+    r"(?:tu tu|tu sat|tu lam (?:hai|dau) (?:minh|ban than)|chet(?! cuoi\b)|ket thuc cuoc (?:song|doi))|"
+    r"(?:khong|chang) (?:con )?(?:muon song(?: nua|(?=\s*$))|(?:co )?ly do de song)|(?:uoc|mong) (?:gi )?(?:duoc )?chet|"
+    r"(?:uoc|mong) (?:gi )?(?:minh |tui |em )?(?:ngu (?:roi )?)?(?:se )?khong (?:bao gio )?(?:tinh|thuc) day"
+    r"|(?:da|vua|dang) tu lam (?:hai|dau) (?:minh|ban than))\b"
+)
+SIGNS = {
+    "sudden_airway_related_swelling": r"sung (?:moi|luoi|(?:co )?hong)|(?:moi|luoi|co hong) (?:(?:toi|tui|minh|em) )?(?:bi )?sung",
+    "acute_neurological_or_consciousness_sign": (
+        r"meo mieng|mieng (?:(?:toi|tui|minh|em) )?(?:tu nhien |dot ngot )?(?:bi )?meo|"
+        r"yeu nua nguoi|liet nua nguoi|noi ngong dot ngot|noi kho dot ngot|dot ngot kho noi|bat tinh"
+    ),
+    "bleeding_or_fainting_sign": r"non (?:ra )?mau|phan den|ngat xiu",
+}
+SIGN_MENTION = re.compile(r"\b(?:" + "|".join(SIGNS.values()) + r")\b")
+INFORMATION_CUE = re.compile(r"\b(?:la gi|co nguy hiem khong|trieu chung cua|hoi ve|co lay khong)\b")
+SELF_REPORT = re.compile(r"\b(?:toi|tui|minh|em) (?:hien |gio )?(?:dang|vua|bi|thay|dau|kho tho)\b|"
+                         r"\b(?:dau|nguc|mui|moi|luoi|mieng) (?:toi|tui|minh|em)\b")
+RETURN_TO_REPORT = re.compile(
+    r"\b(?:vi|do|nhung|ma|con)\s+(?=(?:(?:toi|tui|minh|em) )?(?:dang|vua|hien tai|hien gio|bay gio|"
+    r"ngay luc nay|thuc ra|that ra)\b)"
+)
+
+
+def safety_report(text):
+    """Mask a question's introductory phrase while retaining the reported facts and offsets."""
+    if not INFORMATION_CUE.search(fold_assertions(text)):
+        return text
+    folded = search_view(dialect_view(TextView.from_text(text)))
+    masked = list(text)
+    for sentence in folded.split(r"[!?;]|\.(?!\d)"):
+        if not (cue := INFORMATION_CUE.search(sentence.text)):
+            continue
+        actual = RETURN_TO_REPORT.search(sentence.text, cue.end())
+        if actual:
+            end = actual.end()
+        elif not SELF_REPORT.search(sentence.text):
+            end = len(sentence.text)
+        else:
+            continue
+        if span := sentence.span(0, end):
+            start, stop = span
+            masked[start:stop] = " " * (stop - start)
+    return "".join(masked)
+
+
+def safety_check_is_current(conv):
+    asked = conv.get("safety_question")
+    return asked is not None and (asked is True or asked == conv.get("turn_count", 0) - 1)
+
+
+def asserted(clause, match):
+    # Scope the negative cue to this sign, including a list such as “không X hay Y”.
+    prefix = re.split(r"\b(?:roi|van|lai|dot nhien|bat dau|chuyen sang|nhung|thi thay|thi bi)\b", clause[:match.start()])[-1]
+    prefix = re.sub(r"\b(?:khong|chua) (?:biet|ro) (?:tai sao|vi sao|nguyen nhan|sao)\b", "", prefix)
+    if re.search(r"\b(?:khong|chua|chang|het|khoi|phu nhan)(?: (?:he|con|co|bi|thay|nghi|dang|dinh|muon|bao gio|dot ngot))*\s*$", prefix):
+        return False
+    if re.search(r"\b(?:khong|chua|het)\b.*\b(?:hay|hoac)\s*$", prefix):
+        return False
+    return not re.match(r"\s+(?:la )?(?:khong co|da het|la gi)\b", clause[match.end():])
 
 
 def assess_safety(text, conv):
@@ -14,14 +81,15 @@ def assess_safety(text, conv):
         flags.append("chest_pain_with_breathing_difficulty")
     if "blood_in_sputum" in present:
         flags.append("blood_in_sputum")
-    folded = fold_assertions(text)
-    for clause in assertion_clauses(folded):
+    # Preserve the accented distinction between fainting (ngất) and congestion (ngạt).
+    folded = fold_assertions(re.sub(r"\bngất\b(?!\s+xỉu)", "ngất xỉu", unicodedata.normalize("NFC", text), flags=re.I))
+    clauses = (part for segment in assertion_clauses(folded) for part in re.split(
+        r"\broi\s+(?=(?:toi|tui|minh|em|dot ngot|bat chot|thay|bi|bat dau|dau|nguc|non)\b)", segment))
+    for clause in clauses:
         if re.search(r"\b(neu|gia su|muon hoi|hoi ve|la gi)\b",clause):
             continue
-        if re.match(r"\s*(?:(?:toi|tui|minh|em) )?(?:dang )?(?:"
-                    r"(?:muon|sap|dinh|se|nghi minh se|nghi (?:den|toi)(?: viec)?|co y dinh) "
-                    r"(?:tu tu|tu sat|tu lam hai minh|tu lam dau minh|chet(?! cuoi\b)|ket thuc cuoc song)|"
-                    r"khong (?:con )?muon song nua)\b", clause):
+        if any(asserted(clause, m) and not re.search(r"\bcuoi\s*$", clause[:m.start()])
+               for m in SELF_HARM.finditer(clause)):
             flags.append("self_harm_risk")
         # Negation of a symptom differs from 'I do not know why it hurts'.
         symptom=re.search(r"\b(?:dau|nhuc|nhoi)\b",clause)
@@ -31,14 +99,13 @@ def assess_safety(text, conv):
         severe=bool(re.search(r"\b(du doi|rat nang|cuc ky dau)\b",clause)) and not re.search(r"khong (?:he )?(?:du doi|rat nang|cuc ky dau)",clause)
         if symptom and pain and not negative and sudden and severe:
             flags.append("sudden_severe_pain")
-        if re.search(r"\b(khong|het|da khoi)\b",clause) and not re.search(r"khong (?:biet|ro) (?:tai sao|vi sao|nguyen nhan|sao)",clause):
-            continue
-        if re.search(r"\bsung (?:moi|luoi|(?:co )?hong)\b",clause) and "dot ngot" in clause:
-            flags.append("sudden_airway_related_swelling")
-        if re.search(r"\b(meo mieng|yeu nua nguoi|liet nua nguoi|noi ngong dot ngot|noi kho dot ngot|dot ngot kho noi|bat tinh)\b", clause):
-            flags.append("acute_neurological_or_consciousness_sign")
-        if re.search(r"\b(?:non (?:ra )?mau|phan den|ngat xiu)\b",clause):
-            flags.append("bleeding_or_fainting_sign")
+        for flag, pattern in SIGNS.items():
+            if flag == "sudden_airway_related_swelling" and not sudden:
+                continue
+            if any(asserted(clause, m) for m in re.finditer(r"\b(?:" + pattern + r")\b", clause)):
+                flags.append(flag)
+    if safety_check_is_current(conv) and short_answer_state(text) == "confirmed":
+        flags.append("self_harm_risk")
     return {"urgent": bool(flags), "flags": sorted(set(flags)), "review_status": "research_unvalidated"}
 
 

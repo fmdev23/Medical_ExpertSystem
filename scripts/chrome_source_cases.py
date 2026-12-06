@@ -4,11 +4,12 @@ import json
 import os
 import random
 import sys
+import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 
-from diagnosis_data import DEMO_LABELS, ROOT, SEED, load_dataset, sha256_file
+from diagnosis_data import DDX_SPLITS, DEMO_LABELS, ROOT, SEED, ddx_archive, ddx_rows, load_dataset, sha256_file
 from nlp import SYMPTOM_DISPLAY
 
 
@@ -119,7 +120,23 @@ def tabular_inputs(dataset, rng, *, all_rows=False):
         }
 
 
-def serve(run_dir, *, all_rows=False, dialogues_only=False, dialogue_split="all"):
+def attach_source_ages(cases):
+    """Join by official test CSV row number; age remains outside the disease features."""
+    by_id = {case["row_id"]: case for case in cases}
+    with zipfile.ZipFile(ddx_archive()) as archive, ddx_rows(archive, DDX_SPLITS["test"]) as rows:
+        for number, row in enumerate(rows, 1):
+            case = by_id.pop(f"test:{number}", None)
+            if case is not None:
+                if row["PATHOLOGY"] != case["source_label"]:
+                    raise ValueError(f"Source label mismatch on test:{number}")
+                age = int(row["AGE"])
+                case["profile"] = {"age": age}
+                case["messages"][0] = f"Tôi {age} tuổi. " + case["messages"][0]
+    if by_id:
+        raise ValueError("Missing source age")
+
+
+def serve(run_dir, *, all_rows=False, dialogues_only=False, dialogue_split="all", source_age=False):
     import diagnosis
     import knowledge_base
     from werkzeug.serving import make_server
@@ -129,6 +146,8 @@ def serve(run_dir, *, all_rows=False, dialogues_only=False, dialogue_split="all"
     if not dialogues_only:
         datasets = {name: load_dataset(name) for name in ("ddxplus", "early_diabetes", "acute_inflammations")}
         cases.extend(ddx_inputs(datasets["ddxplus"], rng, all_rows=all_rows))
+        if source_age:
+            attach_source_ages(cases)
         for name in ("early_diabetes", "acute_inflammations"):
             cases.extend(tabular_inputs(datasets[name], rng, all_rows=all_rows))
         ddx_test = datasets["ddxplus"].splits["test"]
@@ -176,7 +195,7 @@ def serve(run_dir, *, all_rows=False, dialogues_only=False, dialogue_split="all"
                     "model": model["model"], "enabled_pathologies": sorted(model["policy"]),
                     "launcher_sha256": sha256_file(Path(__file__)),
                     "web_code_sha256": {name: sha256_file(ROOT / name) for name in (
-                     "app.py", "chatbot.py", "nlp.py", "conversation.py", "safety.py", "storage.py",
+                     "app.py", "chatbot.py", "intent_router.py", "diagnosis.py", "nlp.py", "conversation.py", "safety.py", "storage.py",
                      "nlp_text.py", "medical_entities.py", "symptom_ranking.py", "assertion_model.py",
                         "templates/index.html", "static/app.js", "static/style.css", "static/yai-refresh.css",
                     )},
@@ -190,6 +209,7 @@ def serve(run_dir, *, all_rows=False, dialogues_only=False, dialogue_split="all"
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dir", type=Path)
+    parser.add_argument("--source-age", action="store_true", help="Include the AGE column of each submitted DDXPlus record")
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--all", action="store_true", help="Send every eligible source row and existing dialogue")
     scope.add_argument("--dialogues-only", action="store_true", help="Replay the existing dialogue scenarios")
@@ -199,4 +219,4 @@ if __name__ == "__main__":
     os.environ["DIAGNOSIS_MODEL"] = "auto"
     dialogue_split = "nlp_v3" if args.nlp_v3 else "nlp_v2" if args.nlp_v2 else "all"
     serve(args.run_dir.resolve(), all_rows=args.all, dialogues_only=args.dialogues_only or args.nlp_v2 or args.nlp_v3,
-          dialogue_split=dialogue_split)
+          dialogue_split=dialogue_split, source_age=args.source_age)

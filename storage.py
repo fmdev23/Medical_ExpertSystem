@@ -38,3 +38,12 @@ class Store:
         with self.connect() as db:
             db.execute("DELETE FROM sessions WHERE id=?", (sid,))
 
+    def claim_tab(self, sid, tab):
+        """Bind an existing legacy record once, even when two tabs first open together."""
+        with self.connect() as db:
+            bound = db.execute(
+                "UPDATE sessions SET data=json_set(data,'$._tab_owner',?) WHERE id=? AND expires>? "
+                "AND (json_extract(data,'$._tab_owner') IS NULL OR json_extract(data,'$._tab_owner')=?)",
+                (tab, sid, time.time(), tab))
+            return bound.rowcount == 1
+

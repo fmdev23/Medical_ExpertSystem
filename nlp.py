@@ -347,7 +347,7 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
     "blood_in_urine": ["tiểu ra máu", "đái ra máu", "nước tiểu có máu"],
     "burning_urination": [
         "tiểu buốt đau", "đau buốt khi tiểu",
-        "tiểu buốt", "đau khi tiểu", "tiểu đau", "buốt khi đi tiểu", "đi tiểu thấy rát", "đái buốt",
+        "tiểu buốt", "đau khi tiểu", "tiểu đau", "buốt khi đi tiểu", "đi tiểu thấy rát", "tiểu rát", "đái buốt",
         "burning urination", "painful urination", "dysuria",
     ],
 

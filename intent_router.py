@@ -1,0 +1,165 @@
+"""Offline routing of a turn. Classification never writes to the clinical record."""
+import re
+
+from chatbot import (FIELDS, INFORMATIONAL_INTENTS, MENTAL_CONTEXT_SIGNS, detail_duration,
+                     mentioned_topics, mental_health_concern)
+from conversation import dialogue_phrase, stated_age
+from medical_entities import find_entities
+from nlp import extract_symptoms_with_context, factual_text, measured_temperature, symptom_language_candidates
+from safety import SAFETY_QUESTION, SIGN_MENTION
+from symptom_ranking import clarification_candidate
+
+
+def emotion_kind(phrase):
+    if re.search(r"\b(?:tuyet vong|be tac|khong con (?:hy vong|loi thoat))\b", phrase):
+        return "distress"
+    if re.search(r"\b(?:co don|lac long|tam su|(?:chang|khong) (?:biet (?:noi|ke)(?: chuyen)? (?:voi|cho) ai|co ai (?:ngoi )?(?:nghe|noi|de ke)))\b", phrase):
+        return "lonely"
+    if (re.search(r"\b(?:buon(?! (?:non|oi|ngu|tieu|di ngoai|di cau|cuoi))|ap luc|stress|so qua|lo qua)\b", phrase)
+            or re.search(r"\b(?:toi|tui|minh|em) (?:dang |thay )?rau\b", phrase)
+            or mental_health_concern(phrase)):
+        return "feelings"
+    return None
+
+
+def duration_answer(text, phrase):
+    """A short duration can answer a question. A timestamp in a story is just context."""
+    if not (duration := detail_duration(text)):
+        return False
+    time = re.sub(r"\s*[-–]\s*", " ", dialogue_phrase(duration))
+    answer = re.sub(r"\s*[-–]\s*", " ", phrase)
+    return bool(re.fullmatch(r"(?:moi |chac |khoang |duoc |da |ke tu |tu )?"
+                             + re.escape(time) + r"(?: roi| lan| nay)?", answer))
+
+
+def route_turn(text, conv, understood, detail, move, changes, *, general_question=False):
+    phrase = dialogue_phrase(text)
+    pending = conv.get("pending_question") or {}
+    codes = {code for field in FIELDS.values() for code in understood.get(field, ())}
+    feeling = emotion_kind(phrase)
+    has_physical = bool(codes - MENTAL_CONTEXT_SIGNS)
+    aside = re.search(r"\b(?:ngoai le|lap trinh|python|viet code|doan code|gia vang|gia co phieu|"
+                      r"thoi tiet|troi (?:co )?mua|da banh|bong da|doi bong|giai toan|xem phim)\b", phrase)
+    if aside and not has_physical:
+        return "off_topic", "off_topic"
+    if re.search(r"\b(?:bo qua|doi chu de|chuyen chu de|khong muon (?:noi|tra loi))\b", phrase) and not has_physical:
+        return "casual", "pause"
+    if not has_physical and not changes:
+        if re.fullmatch(r"(?:(?:xin |tam biet |xin tam biet )?chao(?: (?:tam biet|ban|nha|nhe|buoi sang))?|"
+                        r"tam biet(?: ban)?|hi|hello|hey|start|(?:hom nay |bua nay |nay )?ban (?:co )?khoe (?:khong|hong))", phrase):
+            return "casual", "farewell" if "biet" in phrase else "greeting"
+        if re.search(r"\b(?:tam chuyen|tro chuyen|vui (?:lam|qua|ghe)|cuoi (?:muon )?chet|chet cuoi)\b", phrase):
+            return "casual", "chat"
+    if detail in {"thanks", "about"} or re.fullmatch(r"(?:da[, ]+)?cam on(?: ban)?(?: nhieu| lam)?", phrase):
+        return "casual", "about" if detail == "about" else "thanks"
+    if detail in INFORMATIONAL_INTENTS and detail != "information":
+        return "health_information", detail
+    hypothetical = not factual_text(text).strip(" .,!?;:")
+    if re.match(r"(?:neu|gia su|vi du|chang han)\b", phrase) and not measured_temperature(factual_text(text)):
+        if re.search(r"\b(?:do|nhiet do|than nhiet)\b.*\d", phrase) and not has_physical:
+            return "health_information", "hypothetical_measurement"
+    if detail == "information" or general_question:
+        # A term inside a definition question is evidence of topic, never a patient fact.
+        topic = re.split(r"\b(?:là gì|la gi)\b", text, flags=re.I)[0]
+        if (mentioned_topics(text) or find_entities(topic) or extract_symptoms_with_context(topic).get("mentions") or
+                SIGN_MENTION.search(phrase)
+                or re.search(r"\b(?:suc khoe|benh|thuoc|trieu chung|xet nghiem)\b", phrase)):
+            return "health_information", "information"
+    if hypothetical:
+        return "health_information", "information"
+    if move == "explanation":
+        return ("clarification", move) if (pending or conv["facts"]) else ("unknown", "clarification")
+    if not has_physical and not changes and (feeling or re.search(r"\b(?:tu tu|tu sat|tu lam (?:hai|dau)|muon chet)\b", phrase)):
+        return "emotional_support", "mental_health"
+    if not has_physical and re.search(r"\bmet\b", phrase) and not re.search(r"\b(?:met moi|hut hoi|van dong|leo cau thang|di bo)\b", phrase):
+        return "unknown", "fatigue_question"
+    # Match the kind of pending question before accepting a fragment.
+    about_time = duration_answer(text, phrase)
+    if pending.get("field") == "age" and stated_age(text, bare=True) is not None:
+        return "clarification", "symptoms"
+    if pending.get("field") in {"duration", "abdominal_duration", "headache_episode"} and about_time and not has_physical:
+        return "clarification", "symptoms"
+    if pending.get("symptom") and not understood.get("mentions") and codes == {pending["symptom"]}:
+        return "clarification", move or "symptoms"
+    profile_report = re.search(r"\b(?:toi|tui|minh|em) (?:dang )?(?:(?:khong|chua) )?(?:mang thai|co thai|la nam|la nu)\b", phrase)
+    if changes or has_physical or measured_temperature(text) is not None or stated_age(text) is not None or profile_report:
+        return "medical_symptom", detail if detail in {"assessment", "care"} else "symptoms"
+    if detail in {"assessment", "care"}:
+        return "health_information", detail
+    if move in {"progress", "unchanged"} and (conv["facts"] or pending or conv.get("focus") == "mental_health"):
+        return "clarification", move
+    if move == "acknowledgement":
+        if phrase in {"u", "uh", "um"}:
+            return "unknown", "confirm_reference"
+        return "casual", move
+    if conv.get("focus") == "mental_health" and (about_time or re.search(
+            r"\b(?:ngu|tran troc|cong viec|gia dinh|ban be|ky thi|chuyen hoc)\b", phrase)):
+        return "emotional_support", "mental_health"
+    if codes or understood.get("ambiguous_reference") or SIGN_MENTION.search(phrase):
+        return "medical_symptom", "symptoms"
+    if pending and conv["facts"] and re.search(r"\b(?:ben (?:trai|phai)|hai ben|quanh ron|tren ron|duoi ron|"
+                                                r"phut|giay|anh huong|ngu|lam viec|sinh hoat)\b", phrase):
+        return "clarification", "symptoms"
+    if conv["facts"] and not conv.get("pending_paused") and (about_time or re.search(
+            r"\b(?:ngu khong (?:yen|duoc)|khong ngu duoc|anh huong (?:den )?(?:viec )?(?:ngu|sinh hoat|lam viec))\b", phrase)):
+        return "medical_symptom", "symptoms"
+    if understood.get("unparsed_complaint"):
+        physical_cue = re.search(r"\b(?:dau|nhuc|rat|xot|kho chiu|nghen|nuot|kho tho|nong|bung|hong|co|da|ran|ngot|choang|lung|nguc|ngua|mom|chan|ay ay)\b", phrase)
+        if physical_cue or symptom_language_candidates(text, conv["facts"]) or clarification_candidate(text, conv["facts"]):
+            return "medical_symptom", "symptoms"
+    return "unknown", move or "clarification"
+
+
+def side_reply(conv, text, detail):
+    phrase = dialogue_phrase(text)
+    if detail == "safety_answer":
+        return "Cảm ơn bạn đã nói rõ. Mình vẫn ở đây nghe bạn. Điều gì có thể giúp bạn thấy được nâng đỡ hơn lúc này?"
+    if detail == "safety_recheck":
+        conv["safety_question"] = conv["turn_count"]
+        return "Mình muốn chắc là mình hiểu ý bạn. " + SAFETY_QUESTION
+    if detail == "mental_health":
+        kind = emotion_kind(phrase)
+        if kind == "distress":
+            conv["safety_question"] = conv["turn_count"]
+            return "Nghe như lúc này bạn đang rất bế tắc. " + SAFETY_QUESTION
+        if re.search(r"\b(?:tram cam|tam than|roi loan lo au)\b", phrase):
+            return "Mình nghe bạn đang lo về sức khỏe tinh thần của mình. Cảm giác nào khiến bạn nghĩ đến điều đó? Để xác định nguyên nhân, bạn có thể trao đổi với chuyên gia sức khỏe tâm thần."
+        if conv.get("focus") == "mental_health" and (duration := detail_duration(text)):
+            return f"Bạn kể là “{duration}”. Trong khoảng thời gian đó, điều gì ảnh hưởng đến bạn nhiều nhất?"
+        if re.search(r"\b(?:het|khong con)\b", phrase) and kind:
+            return "Nghe bạn nói cảm giác ấy đã dịu đi. Bạn muốn kể thêm điều gì vừa thay đổi không?"
+        if re.search(r"\b(?:ngu|tran troc)\b", phrase):
+            return "Chuyện này còn theo bạn đến lúc đi ngủ nữa. Lúc nằm xuống, điều gì cứ quanh quẩn trong đầu bạn?"
+        replies = (("Cảm giác muốn có người nghe mà chẳng biết tìm ai chắc khó chịu lắm. Bạn muốn kể từ đâu?",
+                    "Mình đang nghe. Bạn muốn kể thêm về chuyện đang làm bạn thấy cô đơn không?") if kind == "lonely" else
+                   ("Mình nghe bạn. Chuyện gì đang khiến bạn thấy nặng lòng nhất hôm nay?",
+                    "Bạn cứ kể theo cách thấy thoải mái. Lúc đó có điều gì bạn mong người khác hiểu cho mình?",
+                    "Ừ, mình vẫn ở đây nghe bạn. Bạn muốn kể tiếp chuyện vừa xảy ra hay nói về cảm giác lúc này?"))
+        previous = next((m["content"] for m in reversed(conv.get("messages", [])) if m["role"] == "bot"), "")
+        index = next((i + 1 for i, reply in enumerate(replies) if previous.startswith(reply)), 0)
+        return replies[index % len(replies)]
+    if detail == "greeting":
+        return "Chào bạn, mình đây. Hôm nay bạn thế nào?"
+    if detail == "farewell":
+        return "Chào bạn nhé. Khi nào muốn nói chuyện tiếp, bạn cứ quay lại."
+    if detail == "thanks":
+        return "Ừ, mình rất vui vì giúp được bạn."
+    if detail == "about":
+        return "Mình là Y-AI. Mình có thể lắng nghe, giải thích thông tin sức khỏe và giúp bạn ghi lại những điều muốn trao đổi khi đi khám."
+    if detail == "chat":
+        return "Nghe vui quá! Có chuyện gì làm bạn vui vậy?" if "vui" in phrase or "cuoi" in phrase else "Ừ, mình đang nghe. Bạn muốn tám chuyện gì?"
+    if detail == "pause":
+        return "Ừ, mình tạm gác chuyện đó lại. Bạn muốn nói sang chuyện gì?"
+    if detail == "off_topic":
+        return "Chuyện này nằm ngoài phần mình biết rõ. Mình có thể nghe bạn chia sẻ, hoặc cùng bạn tìm hiểu một câu hỏi sức khỏe."
+    if detail == "fatigue_question":
+        return "Bạn thấy cơ thể đuối sức, hay gần đây có chuyện làm bạn mệt lòng?"
+    if detail == "acknowledgement":
+        return "Ừ, mình nghe đây. Bạn cứ kể tiếp khi sẵn sàng nhé."
+    if detail == "confirm_reference" and conv.get("pending_question"):
+        return "Ý bạn là câu mình hỏi lúc trước, hay chuyện mình vừa nói? Bạn nói rõ thêm một chút nhé."
+    if detail == "vague":
+        if conv.get("last_dialogue_move") == "vague":
+            return "Bạn có thể nói về cảm giác trong lòng, hoặc chỉ vị trí khó chịu nếu là chuyện cơ thể."
+        return "Khó tả cũng được. Bạn cứ bắt đầu từ chuyện vừa xảy ra, mình đang nghe."
+    return "Mình chưa hiểu rõ ý bạn. Bạn muốn kể tiếp chuyện vừa rồi hay hỏi mình điều gì khác?"

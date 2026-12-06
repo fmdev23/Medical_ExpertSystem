@@ -139,7 +139,7 @@ def evaluate(scenarios, new_case):
     return report
 
 
-def run(scenarios, project, model="auto"):
+def run(scenarios, project, model="auto", *, adult_age=None):
     sys.path.insert(0, str(project))
     os.environ.update(CHAT_PROVIDER="disabled", ALLOW_CLOUD_CHAT="false", DIAGNOSIS_MODEL=model)
     from app import app
@@ -152,6 +152,10 @@ def run(scenarios, project, model="auto"):
 
         def new_case(case):
             client = app.test_client()
+            if adult_age is not None:
+                client.post("/api/chat", json={"message": f"Tôi {adult_age} tuổi."})
+                if client.get("/api/case").json["profile"].get("age") != adult_age:
+                    raise ValueError("Adult context was not recorded")
 
             def exchange(turn, number):
                 started = perf_counter()
@@ -189,6 +193,8 @@ def run_chrome(scenarios, path):
 
     checked = evaluate(scenarios, new_case)
     checked["browser"] = report["browser"]["product"]
+    if report.get("engineering_age_preamble") is not None:
+        checked["engineering_age_preamble"] = report["engineering_age_preamble"]
     return checked
 
 
@@ -196,15 +202,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split", choices=(*SPLITS, "all", "nlp_v2", "nlp_v3"), required=True)
     parser.add_argument("--model", choices=("auto", "disabled"), default="auto")
+    parser.add_argument("--adult-age", type=int, help="Separate engineering replay with an explicit age before each scenario")
     parser.add_argument("--project", type=Path, default=ROOT)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--chrome-report", type=Path, help="Score the observations recorded by check_chrome.mjs --all")
     args = parser.parse_args()
+    if args.adult_age is not None and (not 18 <= args.adult_age <= 120 or args.chrome_report):
+        parser.error("--adult-age requires a Flask replay and an age between 18 and 120")
     suite, scenarios = load_scenarios(args.split)
     observations = (run_chrome(scenarios, args.chrome_report) if args.chrome_report
-                    else run(scenarios, args.project.resolve(), args.model))
+                    else run(scenarios, args.project.resolve(), args.model, adult_age=args.adult_age))
     report = {"split": args.split, "scope": suite["scope"], "model": "auto" if args.chrome_report else args.model,
               **observations}
+    if args.adult_age is not None:
+        report["engineering_age_preamble"] = args.adult_age
     if args.split in {"generalization", "all"}:
         report["exercised_topics"] = sorted({profile["topic"] for profile in suite["generalization_matrix"]})
     text = json.dumps(report, ensure_ascii=False, indent=2)
