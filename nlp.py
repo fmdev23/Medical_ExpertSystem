@@ -505,6 +505,7 @@ SELF_AT_START = re.compile(
 def subject_text(text):
     # Keep the distinction between "ba" and "bà" when grouping reports.
     clean = re.sub(r"\b(?:mà|bộ|còn)\b", ", ", " ".join(unicodedata.normalize("NFC", text).lower().split()))
+    clean = re.sub(r"\b(bạn|ban)\s+ch(?:ỉ|i)\s+(?=(?:tôi|toi|tui|mình|minh)\b)", r"\1 chi_verb ", clean)
     names = {"bà", "bả", "cô", "ổng", "ảnh"}
     return "".join(part if part in names else fold_text(part) for part in re.split(r"(\b(?:bà|bả|cô|ổng|ảnh)\b)", clean))
 
@@ -551,7 +552,7 @@ def split_subject_reports(text):
 
 
 TEMPERATURE_READING = re.compile(
-    r"\b(?:nhiet do(?: co the)?(?: do duoc)?(?: la)?|than nhiet(?: la)?|do(?: lai| duoc)?|sot(?: toi| den)?)"
+    r"\b(?:nhiet do(?: co the)?(?: do duoc)?(?: la)?|than nhiet(?: la)?|do(?: lai| duoc)?(?: con| la)?|sot(?: toi| den)?)"
     r"\s+(\d{2})(?:[.,](\d{1,2}))?\s*(?:°\s*c\b|do(?:\s+(?:c\b|(\d)\b))?)(?!\w|\s*(?:f|fahrenheit)\b)"
 )
 
@@ -751,6 +752,9 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                 literal = original_text(text, span)
                 if key == "ho" and literal != "ho":
                     continue
+                if key == "oi" and (literal == "ơi" or (literal == "oi" and
+                        re.search(r"\b(?:ban|bac si|bs) *$", clause[:match.start()]))):
+                    continue
                 if key == "co dau" and literal in {"có đau", "co dau"}:
                     continue
                 if key == "cung co" and literal in {"cũng có", "cung co"}:
@@ -765,6 +769,15 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                       r"\s+(?:o\s+)?(?:vung\s+)?(?:dau(?!\s+(?:ngon|goi|nguc))|tran|thai duong)(?!\w)")
         for match in re.finditer(head_pattern,clause):
             candidates.append((match.start(),match.end(),"headache",match[0]))
+        for code, pattern in (
+            ("headache", r"\b(?:cai )?dau(?: (?:toi|tui|minh|em))?(?: (?:cu|van|dang|bi|lai|gio|thi|hoi)){0,3} (?:dau|nhuc|nhoi)\b"),
+            ("chest_pain", r"\bnguc(?: (?:cua )?(?:toi|tui|minh|em))?(?: (?:cu|van|dang|bi|lai|gio|thi|hoi)){0,3} (?:dau|tuc|nhoi)\b"),
+            ("runny_nose", r"\bmui(?: (?:toi|tui|minh|em))? (?:thi|cu|van|dang) chay nuoc\b"),
+            ("burning_urination", r"\b(?:di )?tieu (?:vua |thi |la |thay |bi )+(?:buot|rat|dau)\b"),
+            ("dizziness", r"\bchoang khi dung (?:day|len)\b"),
+        ):
+            for match in re.finditer(pattern, clause):
+                candidates.append((*match.span(), code, match[0]))
         for match in re.finditer(r"\b(?:lien tuc|thuong xuyen) di tieu\b", clause):
             candidates.append((*match.span(), "frequent_urination", match[0]))
         for match in re.finditer(r"\b(?:va_verb mo hoi|mo hoi (?:(?:cu|lai|van) )?va_verb(?: ra)?)\b", clause):
@@ -784,6 +797,9 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
         for index, (begin, finish, code, key) in enumerate(accepted):
             prefix = clause[:begin]
             suffix = clause[finish:accepted[index + 1][0]] if index + 1 < len(accepted) else clause[finish:]
+            if (re.match(r"\s*(?:vu|chuyen|ve)\b", prefix) and re.match(r"\s+thi\s+(?:toi|tui|minh|em)\b", suffix)
+                    and any(other[2] == code for other in accepted[index + 1:])):
+                continue
             state = "present"
             uncertainty = re.sub(r"\b(?:khong|chang|chua) (?:ro|biet)\s+(?:tai sao|vi sao|nguyen nhan|sao)\b", "", prefix)
             uncertainty = re.sub(r"\b(?:o chua|chua mieng)\b", "", uncertainty)
@@ -855,8 +871,8 @@ def original_text(text, span):
 
 
 def _past_mention(prefix, suffix):
-    history = r"\b(?:truoc day|hom qua|hom kia|hom truoc|bua (?:qua|truoc|kia)|hoi sang|luc truoc)\b"
-    continuing = r"\b(?:van|tu (?:bua )?(?:hom (?:qua|kia|truoc)|qua|kia|truoc|hoi sang|luc truoc))\b"
+    history = r"\b(?:truoc day|hom qua|hom kia|hom truoc|toi qua|bua (?:qua|truoc|kia)|hoi sang|luc truoc)\b"
+    continuing = r"\b(?:van|tu (?:bua )?(?:hom (?:qua|kia|truoc)|toi qua|qua|kia|truoc|hoi sang|luc truoc))\b"
     return bool(re.search(history, prefix + " " + suffix) and not re.search(continuing, prefix + " " + suffix))
 
 

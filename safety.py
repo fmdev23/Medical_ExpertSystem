@@ -8,7 +8,7 @@ from nlp_text import TextView, dialect_view, search_view
 
 SAFETY_QUESTION = "Ngay lúc này bạn có đang nghĩ đến việc làm đau bản thân không?"
 SELF_HARM = re.compile(
-    r"\b(?:(?:muon|sap|dinh|se|nghi minh se|nghi (?:den|toi)(?: viec)?|co (?:y dinh|y nghi)) "
+    r"\b(?:(?:muon|sap|dinh|se|nghi minh se|nghi (?:den|toi)(?: (?:viec|chuyen))?|co (?:y dinh|y nghi)) "
     r"(?:tu tu|tu sat|tu lam (?:hai|dau) (?:minh|ban than)|chet(?! cuoi\b)|ket thuc cuoc (?:song|doi))|"
     r"(?:khong|chang) (?:con )?(?:muon song(?: nua|(?=\s*$))|(?:co )?ly do de song)|(?:uoc|mong) (?:gi )?(?:duoc )?chet|"
     r"(?:uoc|mong) (?:gi )?(?:minh |tui |em )?(?:ngu (?:roi )?)?(?:se )?khong (?:bao gio )?(?:tinh|thuc) day"

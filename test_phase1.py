@@ -92,6 +92,8 @@ class PhaseOneTests(unittest.TestCase):
     def test_uncertain_question_does_not_set_age(self):
         answer = self.chat("Tui ho và sổ mũi. Tôi 25 tuổi hả?")
         self.assertEqual(answer["results"], [])
+        self.assertNotIn("age", self.client.get("/api/case").json["profile"])
+        answer = self.chat("Vậy tôi có thể bị gì?")
         self.assertEqual(answer["pending_question"]["field"], "age")
         self.chat("25?")
         self.assertNotIn("age", self.client.get("/api/case").json["profile"])

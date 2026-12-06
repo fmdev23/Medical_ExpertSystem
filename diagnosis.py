@@ -1,8 +1,11 @@
 """Use the locally trained DDXPlus pipeline in the Vietnamese chat."""
 import logging
+import math
 import os
+import pickle
 from functools import lru_cache
 
+from conversation import age_scope
 from diagnosis_data import DDX_SOURCE, DEMO_LABELS, ROOT
 
 
@@ -39,8 +42,13 @@ def _read_model(path, modified):
     bundle = joblib.load(path)
     if bundle["task"] != TASK or bundle["dataset"] != "ddxplus":
         raise ValueError("Incompatible local disease model")
-    if not set(bundle["policy"]).issubset(DEMO_LABELS):
-        raise ValueError("Unknown disease display label")
+    pipeline = bundle["pipeline"]
+    if (len(pipeline.classes_) < 2 or not (hasattr(pipeline, "predict_proba") or hasattr(pipeline, "decision_function"))
+            or not isinstance(bundle["model"], str) or not isinstance(bundle["symptoms"], (list, tuple))):
+        raise ValueError("Invalid disease model metadata")
+    for label, rule in bundle["policy"].items():
+        if label not in DEMO_LABELS or label not in pipeline.classes_ or not math.isfinite(rule["margin"]):
+            raise ValueError("Invalid disease display policy")
     return bundle
 
 
@@ -53,14 +61,13 @@ def local_model():
         return bundle if bundle["policy"] else None
     except FileNotFoundError:
         return None
-    except (OSError, ImportError, ValueError, KeyError, TypeError, EOFError, AttributeError) as exc:
+    except (OSError, ImportError, ValueError, KeyError, TypeError, EOFError, AttributeError, pickle.UnpicklingError) as exc:
         logging.getLogger(__name__).warning("Disease model unavailable: %s", type(exc).__name__)
         return None
 
 
 def assess_with_model(conv):
-    age = conv.get("profile", {}).get("age")
-    if age is None or age < 18:
+    if age_scope(conv.get("profile", {})) != "adult":
         return None
     bundle = local_model()
     if bundle is None:

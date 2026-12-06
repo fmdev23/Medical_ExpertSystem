@@ -58,7 +58,7 @@ class ChatTests(unittest.TestCase):
         stylesheet.close()
 
     def test_conversation_keeps_assessment_and_sourced_care(self):
-        self.chat("Tôi bị sổ mũi và đau họng hai ngày nay")
+        self.chat("Tôi 32 tuổi. Tôi bị sổ mũi và đau họng hai ngày nay")
         self.assertIn("Cảm lạnh",self.chat("Vậy tôi có thể bị gì?")["reply"])
         reply=self.chat("Tôi nên làm gì tiếp?")["reply"]
         self.assertIn("nghỉ ngơi",reply.lower())
@@ -109,6 +109,10 @@ class ChatTests(unittest.TestCase):
             aside = self.chat("Tui hỏi ngoài lề chút, hôm nay trời có mưa hông?")
             self.assertEqual(aside["pending_question"], first["pending_question"])
             self.assertEqual(aside["facts"], first["facts"])
+            answer = self.chat("Dạ, có nghen.")
+            self.assertNotIn("sore_throat", answer["facts"])
+            self.assertEqual(answer["pending_question"], first["pending_question"])
+            self.chat("Quay lại chuyện họng nghen.")
             answer = self.chat("Dạ, có nghen.")
             self.assertEqual(answer["facts"]["sore_throat"]["state"], "present")
         network.assert_not_called()
@@ -283,7 +287,7 @@ class ChatTests(unittest.TestCase):
         if not ARTIFACT.is_file():
             self.skipTest("Run train.py --train-diagnosis to verify the saved model")
         with patch.dict(os.environ, DIAGNOSIS_MODEL="auto"):
-            result = self.chat("Tui sốt, ho, đau cơ và ớn lạnh từ bữa hôm qua.")
+            result = self.chat("Tui 27 tuổi. Tui sốt, ho, đau cơ và ớn lạnh từ bữa hôm qua.")
             self.assertEqual(result["processing"]["diagnosis"]["provider"], "local_diagnosis_model")
             self.assertEqual(result["results"][0]["disease"], "influenza")
             self.assertIsNone(result["results"][0]["confidence"])
@@ -319,15 +323,15 @@ class ChatTests(unittest.TestCase):
         self.assertIn("nhs.uk",third["reply"])
 
     def test_migraine_needs_characteristic_features(self):
-        result=self.chat("Tôi đau đầu nhẹ và hơi chóng mặt")
+        result=self.chat("Tôi 34 tuổi. Tôi đau đầu nhẹ và hơi chóng mặt")
         self.assertNotIn("migraine",[r["disease"] for r in result["results"]])
         self.client.post("/api/reset")
-        result=self.chat("Tôi đau nửa đầu bên trái, đau theo nhịp mạch, buồn nôn và sợ ánh sáng từ hôm qua")
+        result=self.chat("Tôi 34 tuổi. Tôi đau nửa đầu bên trái, đau theo nhịp mạch, buồn nôn và sợ ánh sáng từ hôm qua")
         self.assertIn("migraine",[r["disease"] for r in result["results"]])
         result=self.chat("Tôi nói lại: đau cả đầu, không theo nhịp mạch, vẫn buồn nôn")
         self.assertNotIn("migraine",[r["disease"] for r in result["results"]])
         self.client.post("/api/reset")
-        result=self.chat("Tôi đau cả đầu và buồn nôn, không đau theo nhịp mạch, không sợ ánh sáng")
+        result=self.chat("Tôi 34 tuổi. Tôi đau cả đầu và buồn nôn, không đau theo nhịp mạch, không sợ ánh sáng")
         self.assertNotIn("migraine",[r["disease"] for r in result["results"]])
         self.assertFalse(self.client.get("/api/case").json["profile"]["sensory_sensitivity"])
 
@@ -495,7 +499,7 @@ class ChatTests(unittest.TestCase):
     def test_known_symptoms_and_same_day_guidance_skip_network(self):
         with patch.dict(os.environ, CHAT_PROVIDER="gemini", ALLOW_CLOUD_CHAT="true"), \
                 patch("providers._request_json") as network:
-            first = self.chat("Tôi tiểu buốt và tiểu nhiều")
+            first = self.chat("Tôi 39 tuổi. Tôi tiểu buốt và tiểu nhiều")
             self.assertEqual(first["results"][0]["disease"], "uti")
             self.assertEqual(first["followup"]["symptom"], "fever")
             second = self.chat("Có, tôi sốt cao")
@@ -506,7 +510,7 @@ class ChatTests(unittest.TestCase):
     def test_long_chat_updates_groups_without_repeating_old_topic(self):
         first = "Đau rát họng, sổ mũi nhiều"
         self.chat(first)
-        flu = self.chat("Tôi bị sốt cao và ho khan")
+        flu = self.chat("Tôi 32 tuổi. Tôi bị sốt cao và ho khan")
         self.assertIn("chưa phân biệt", flu["reply"])
         groups = self.chat("Tôi tiểu buốt và tiểu nhiều")
         self.assertEqual([(r["family"], r["severity"]) for r in groups["results"]],

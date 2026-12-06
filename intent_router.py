@@ -3,7 +3,7 @@ import re
 
 from chatbot import (FIELDS, INFORMATIONAL_INTENTS, MENTAL_CONTEXT_SIGNS, detail_duration,
                      mentioned_topics, mental_health_concern)
-from conversation import dialogue_phrase, stated_age
+from conversation import dialogue_phrase
 from medical_entities import find_entities
 from nlp import extract_symptoms_with_context, factual_text, measured_temperature, symptom_language_candidates
 from safety import SAFETY_QUESTION, SIGN_MENTION
@@ -11,12 +11,14 @@ from symptom_ranking import clarification_candidate
 
 
 def emotion_kind(phrase):
-    if re.search(r"\b(?:tuyet vong|be tac|khong con (?:hy vong|loi thoat))\b", phrase):
+    if re.search(r"\b(?:tuyet vong|be tac|khong con (?:hy vong|loi thoat)|"
+                 r"(?:cam |cang |thay )?chiu (?:het|khong) noi\b.*\bkhong con loi ra)\b", phrase):
         return "distress"
-    if re.search(r"\b(?:co don|lac long|tam su|(?:chang|khong) (?:biet (?:noi|ke)(?: chuyen)? (?:voi|cho) ai|co ai (?:ngoi )?(?:nghe|noi|de ke)))\b", phrase):
+    if re.search(r"\b(?:co don|lac long|tam su|(?:chang|khong) (?:biet (?:noi|ke)(?: chuyen)? (?:voi|cho) ai|"
+                 r"(?:co )?ai (?:ngoi |chiu |muon )?(?:nghe|noi|de ke)))\b", phrase):
         return "lonely"
-    if (re.search(r"\b(?:buon(?! (?:non|oi|ngu|tieu|di ngoai|di cau|cuoi))|ap luc|stress|so qua|lo qua)\b", phrase)
-            or re.search(r"\b(?:toi|tui|minh|em) (?:dang |thay )?rau\b", phrase)
+    if (re.search(r"\b(?:buon(?! (?:non|oi|ngu|tieu|di ngoai|di cau|cuoi))|chan qua|chan nan|ap luc|stress|so qua|lo qua)\b", phrase)
+            or re.search(r"\b(?:toi|tui|minh|em) (?:dang |thay )?(?:rau|lo (?:vi|chuyen|lam|cho))\b", phrase)
             or mental_health_concern(phrase)):
         return "feelings"
     return None
@@ -28,8 +30,8 @@ def duration_answer(text, phrase):
         return False
     time = re.sub(r"\s*[-–]\s*", " ", dialogue_phrase(duration))
     answer = re.sub(r"\s*[-–]\s*", " ", phrase)
-    return bool(re.fullmatch(r"(?:moi |chac |khoang |duoc |da |ke tu |tu )?"
-                             + re.escape(time) + r"(?: roi| lan| nay)?", answer))
+    return bool(re.fullmatch(r"(?:moi |chac |khoang |chung |duoc |da |ke tu |tu )?"
+                             + re.escape(time) + r"(?: roi| lan| nay| do| toi gio| den gio| toi bay gio)?", answer))
 
 
 def route_turn(text, conv, understood, detail, move, changes, *, general_question=False):
@@ -38,6 +40,19 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
     codes = {code for field in FIELDS.values() for code in understood.get(field, ())}
     feeling = emotion_kind(phrase)
     has_physical = bool(codes - MENTAL_CONTEXT_SIGNS)
+    age = understood.get("age_update", {})
+    if age and not has_physical and not changes:
+        if "age_unavailable" in age:
+            return "clarification", "age_preference"
+        return ("clarification" if pending.get("field") == "age" else "medical_symptom"), "symptoms"
+    if (pending and not has_physical and re.fullmatch(
+            r"(?:thoi )?(?:bo qua|bo|cho qua) (?:cau hoi(?: nay| do)?|cau (?:nay|do))(?: di)?|"
+            r"(?:(?:toi|tui|minh|em) )?khong muon tra loi(?: cau (?:nay|do))?(?: dau)?", phrase)):
+        return "clarification", "skip_question"
+    resume = re.fullmatch(r"(?:(?:thoi|minh) )?(?:quay lai|tro lai|noi tiep) (?:vu |chuyen |cau hoi )?"
+                          r"(?:ve )?([^,;.!?]{1,45})", phrase)
+    if resume and (conv["facts"] or pending) and not re.search(r"\b(?:tui|toi|minh|van|dang|moi|lai bi|bi them)\b", resume[1]):
+        return "clarification", "resume"
     aside = re.search(r"\b(?:ngoai le|lap trinh|python|viet code|doan code|gia vang|gia co phieu|"
                       r"thoi tiet|troi (?:co )?mua|da banh|bong da|doi bong|giai toan|xem phim)\b", phrase)
     if aside and not has_physical:
@@ -45,7 +60,8 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
     if re.search(r"\b(?:bo qua|doi chu de|chuyen chu de|khong muon (?:noi|tra loi))\b", phrase) and not has_physical:
         return "casual", "pause"
     if not has_physical and not changes:
-        if re.fullmatch(r"(?:(?:xin |tam biet |xin tam biet )?chao(?: (?:tam biet|ban|nha|nhe|buoi sang))?|"
+        if re.fullmatch(r"(?:(?:xin |tam biet |xin tam biet )?chao(?: (?:tam biet|ban|nha|nhe|buoi sang))?"
+                        r"(?: nghen)?(?:[, ]+(?:ban )?dang lam gi(?: vay)?)?|"
                         r"tam biet(?: ban)?|hi|hello|hey|start|(?:hom nay |bua nay |nay )?ban (?:co )?khoe (?:khong|hong))", phrase):
             return "casual", "farewell" if "biet" in phrase else "greeting"
         if re.search(r"\b(?:tam chuyen|tro chuyen|vui (?:lam|qua|ghe)|cuoi (?:muon )?chet|chet cuoi)\b", phrase):
@@ -75,14 +91,12 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
         return "unknown", "fatigue_question"
     # Match the kind of pending question before accepting a fragment.
     about_time = duration_answer(text, phrase)
-    if pending.get("field") == "age" and stated_age(text, bare=True) is not None:
-        return "clarification", "symptoms"
     if pending.get("field") in {"duration", "abdominal_duration", "headache_episode"} and about_time and not has_physical:
         return "clarification", "symptoms"
     if pending.get("symptom") and not understood.get("mentions") and codes == {pending["symptom"]}:
         return "clarification", move or "symptoms"
     profile_report = re.search(r"\b(?:toi|tui|minh|em) (?:dang )?(?:(?:khong|chua) )?(?:mang thai|co thai|la nam|la nu)\b", phrase)
-    if changes or has_physical or measured_temperature(text) is not None or stated_age(text) is not None or profile_report:
+    if changes or has_physical or measured_temperature(text) is not None or age or profile_report:
         return "medical_symptom", detail if detail in {"assessment", "care"} else "symptoms"
     if detail in {"assessment", "care"}:
         return "health_information", detail
@@ -97,7 +111,7 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
         return "emotional_support", "mental_health"
     if codes or understood.get("ambiguous_reference") or SIGN_MENTION.search(phrase):
         return "medical_symptom", "symptoms"
-    if pending and conv["facts"] and re.search(r"\b(?:ben (?:trai|phai)|hai ben|quanh ron|tren ron|duoi ron|"
+    if pending and conv["facts"] and re.search(r"\b(?:ben (?:trai|phai)|hai ben|(?:quanh|qanh) ron|tren ron|duoi ron|"
                                                 r"phut|giay|anh huong|ngu|lam viec|sinh hoat)\b", phrase):
         return "clarification", "symptoms"
     if conv["facts"] and not conv.get("pending_paused") and (about_time or re.search(
@@ -126,7 +140,8 @@ def side_reply(conv, text, detail):
             return "Mình nghe bạn đang lo về sức khỏe tinh thần của mình. Cảm giác nào khiến bạn nghĩ đến điều đó? Để xác định nguyên nhân, bạn có thể trao đổi với chuyên gia sức khỏe tâm thần."
         if conv.get("focus") == "mental_health" and (duration := detail_duration(text)):
             return f"Bạn kể là “{duration}”. Trong khoảng thời gian đó, điều gì ảnh hưởng đến bạn nhiều nhất?"
-        if re.search(r"\b(?:het|khong con)\b", phrase) and kind:
+        if kind and re.search(r"\b(?:da het|het|khong con|do|bot) (?:cam thay |thay )?"
+                              r"(?:buon(?! (?:non|oi|ngu|tieu|di ngoai|di cau|cuoi))|lo lang|co don|be tac|cang thang)\b", phrase):
             return "Nghe bạn nói cảm giác ấy đã dịu đi. Bạn muốn kể thêm điều gì vừa thay đổi không?"
         if re.search(r"\b(?:ngu|tran troc)\b", phrase):
             return "Chuyện này còn theo bạn đến lúc đi ngủ nữa. Lúc nằm xuống, điều gì cứ quanh quẩn trong đầu bạn?"

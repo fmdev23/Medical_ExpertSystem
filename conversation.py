@@ -90,16 +90,32 @@ def dialogue_phrase(text):
     return re.sub(r"\s+(?:a|nha|nhe|nghen|nhe nha|ha|thoi)+$", "", folded)
 
 
-def stated_age(text, *, bare=False):
-    """Only current, self-scoped statements; numbers alone require an age question."""
+def age_scope(profile):
+    """Read the current eligibility without creating a numeric age."""
+    if (age := profile.get("age")) is not None:
+        return "adult" if age >= 18 else "minor"
+    return profile.get("age_group", "unknown")
+
+
+def stated_age(text, *, bare=False, known=None):
+    """Read an exact age from an assertion or a response to the age question."""
     report = factual_text(text)
     phrase = dialogue_phrase(report)
-    if bare and not report.rstrip().endswith("?") and re.fullmatch(r"\d{1,3}", phrase):
-        age = int(phrase)
-        return age if age <= 120 else None
+    if bare and not report.rstrip().endswith("?"):
+        match = re.fullmatch(r"(?:da[ ,]+)?(?:(?:toi|tui|minh|em|chau|con) )?(\d{1,3})(?:t| roi)?", phrase)
+        if match and int(match[1]) <= 120:
+            return int(match[1])
     for part in re.split(r"[.,;!]|(?<=\?)|\b(?:nhung|hien tai|bay gio)\b", fold_assertions(report)):
+        part = re.sub(r"^\s*(?:a|da|ua|xin loi)\s+", "", part)
         match = re.match(r"\s*(?:(?:nam nay|nay|da|vua tron|tron)\s+)*(?:(?:toi|tui|minh|em|chau|con)"
                          r"\s+(?:(?:nam nay|da|moi|vua tron|tron|duoc)\s+)*)?(\d{1,3})\s+tuoi\b", part)
+        if not match:
+            match = re.match(r"\s*(?:toi|tui|minh|em|chau|con)\s+(?:nam nay|(?:moi |vua )?tron)\s+"
+                             r"(\d{1,3})(?=\s*(?:roi\b|nha\b|nghen\b|$))", part)
+        if not match and (bare or known is not None):
+            correction = re.fullmatch(r"\s*(?:(?:toi|tui|minh|em|chau|con) )?(\d{1,3}) chu khong phai (\d{1,3})\s*", part)
+            if correction and (bare or int(correction[2]) == known) and int(correction[1]) <= 120:
+                return int(correction[1])
         if not match:
             continue
         tail = part[match.end():].strip()
@@ -110,12 +126,45 @@ def stated_age(text, *, bare=False):
     return None
 
 
+def age_statement(text, profile, *, awaiting=False, confirm_group=False):
+    """Store an exact age, an explicit group, or a choice to defer the question."""
+    report = factual_text(text)
+    phrase = dialogue_phrase(report)
+    has_question = report.rstrip().endswith("?")
+    if (age := stated_age(report, bare=awaiting, known=profile.get("age"))) is not None:
+        return {"age": age}
+    if has_question:
+        return {}
+    short = short_answer_state(phrase)
+    if confirm_group and short in {"confirmed", "denied"}:
+        return {"age_group": "adult" if short == "confirmed" else "minor"}
+    if (re.search(r"\b(?:khong (?:muon|tien) (?:noi|khai|cho biet)(?: ro)? tuoi|"
+                  r"(?:xin )?giu kin tuoi|bo qua (?:cau hoi |chuyen )?tuoi|"
+                  r"tuoi (?:thi )?(?:(?:toi|tui|minh|em) )?(?:xin giu kin|(?:xin )?khong (?:muon|tien) (?:noi|khai)))\b", phrase)
+            or (awaiting and re.fullmatch(r"(?:(?:toi|tui|minh|em) )?khong (?:muon|tien) (?:noi|tra loi)(?: dau)?", phrase))):
+        return {"age_unavailable": "declined"}
+    if (re.search(r"\b(?:khong nho(?: ro)?|khong biet|khong chac|chua ro) (?:chinh xac )?(?:bao nhieu )?tuoi\b", phrase)
+            or (awaiting and short == "unknown")):
+        return {"age_unavailable": "unsure"}
+    person = r"(?:(?:toi|tui|minh|em|chau|con) )?"
+    prefix = r"(?:da[ ,]+)?" + person
+    if re.fullmatch(prefix + r"(?:da )?(?:(?:la )?(?:nguoi lon|nguoi truong thanh)|truong thanh|"
+                    r"du (?:18|muoi tam)(?: tuoi)?)(?: roi)?", phrase):
+        return {"age_group": "adult"}
+    if re.fullmatch(prefix + r"(?:chua (?:du )?(?:18|muoi tam)(?: tuoi)?|chua thanh nien|chua truong thanh)", phrase):
+        return {"age_group": "minor"}
+    lower_bound = re.fullmatch(prefix + r"(?:da )?(?:ngoai|hon|qua) (\d{2})(?: tuoi)?(?: roi)?", phrase)
+    if lower_bound and 18 <= int(lower_bound[1]) < 100 and (awaiting or "tuoi" in phrase):
+        return {"age_group": "adult"}
+    return {}
+
+
 SHORT_ANSWERS = {
     "confirmed": {"co", "dung", "dung roi", "vang", "yes", "co bi", "co luon", "cung co"},
     "denied": {"khong", "no", "khong co", "hong", "hong co", "chua co"},
     "resolved": {"da het", "het roi", "khong con", "da khoi", "dut roi", "hong con"},
     "unknown": {"chua ro", "chua biet", "khong ro", "khong biet", "khong biet nua", "hong ro",
-                "hong biet", "hong biet nua", "khong nho nua", "hong nho nua"},
+                "hong biet", "hong biet nua", "khong nho nua", "hong nho nua", "khong nho ro", "khong nho ro nua", "khong nho ro dau"},
 }
 
 
@@ -135,13 +184,14 @@ def dialogue_move(text):
                     r"(?:dua vao|dua vo|can cu vao) (?:dau|gi)(?: ma noi vay| vay)?(?: ban)?|"
                     r"(?:ban )?(?:dang )?hoi (?:chi|gi)(?: vay)?|sao (?:ban )?hoi vay|tai sao lai nhu vay)", phrase):
         return "explanation"
-    trend = re.sub(r"^(?:thay |cam thay )", "", personal)
+    trend = re.sub(r"^(?:(?:gio|bay gio|hom nay|nay|hien tai) )?(?:thay |cam thay )?", "", personal)
     if re.fullmatch(r"(?:van vay|cung vay(?: ha)?|y chang(?: cu)?|nhu cu|van nhu cu|chua thay doi|chua do(?: hon)?)", trend):
         return "unchanged"
-    if re.fullmatch(r"(?:do(?: hon)?(?: chut)?(?: roi)?|bot(?: chut| nhieu)?(?: roi)?|con chut|nang (?:hon|them)|te hon|kho chiu hon)", trend):
+    if re.fullmatch(r"(?:do(?: hon| nhieu| nhieu hon)?(?: (?:chut|ti))?(?: roi)?|bot(?: chut| nhieu)?(?: roi)?|"
+                    r"con chut|nang (?:hon|them)|te hon|kho chiu hon|(?:cung )?hoi hoi)", trend):
         return "progress"
     if re.fullmatch(r"(?:khong (?:biet|ro)(?: nua| noi sao)?|hong (?:biet|ro)(?: nua| noi sao)?|"
-                    r"chang biet noi sao|kho noi qua|ky ky(?: sao)?|kho chiu qua|khong on(?: lam)?|sao sao ay)", trend):
+                    r"khong nho(?: ro)?(?: dau| nua)?|chang biet noi sao|kho noi qua|ky ky(?: sao)?|kho chiu qua|khong on(?: lam)?|sao sao ay)", trend):
         return "vague"
     return None
 
@@ -196,13 +246,21 @@ def understand_turn(text, conv, method="dictionary", *, excluded_terms=(), allow
 def merge_facts(conv, result):
     """Maintain one canonical state per concept; views are derived, never parallel."""
     states = [("present", "confirmed"), ("absent", "denied"), ("resolved", "resolved"), ("unknown", "unknown")]
-    past_only = {m["code"] for m in result.get("mentions", ())
+    mentions = {m["code"]: m for m in result.get("mentions", ())}
+    past_only = {m["code"] for m in mentions.values()
                  if m.get("temporal") == "past" and m["state"] == "unknown"}
     for state, key in states:
         for code in result.get(key, []):
             if state == "unknown" and code in past_only and code in conv["facts"]:
                 continue
-            conv["facts"][code] = {"state": state, "turn": conv["turn_count"]}
+            previous = conv["facts"].get(code, {})
+            item = dict(previous) if previous.get("state") == state == "present" else {}
+            item.update(state=state, turn=conv["turn_count"])
+            if mention := mentions.get(code):
+                item["temporal"] = mention["temporal"]
+                if state == "present" and mention.get("severity") in {"low", "high"}:
+                    item["severity"] = mention["severity"]
+            conv["facts"][code] = item
             if state == "present":
                 conv["intensities"][code] = result.get("intensities", {}).get(code, 1.0)
             else:
@@ -212,6 +270,39 @@ def merge_facts(conv, result):
                 conv["intensities"].pop("high_fever", None)
     for field, state in [("confirmed_symptoms", "present"), ("denied_symptoms", "absent"), ("resolved_symptoms", "resolved"), ("unknown_symptoms", "unknown")]:
         conv[field] = [code for code, fact in conv["facts"].items() if fact["state"] == state]
+
+
+def unresolved_conflicts(text, understood):
+    """A same-turn contradiction needs clarification unless the speaker corrects it."""
+    if re.search(r"\b(?:noi (?:nham|lon|lai)|dinh chinh|y (?:toi|tui) la|thuc ra)\b", fold_assertions(text)):
+        return set()
+    states = {}
+    for item in understood.get("all_mentions", ()):
+        if item["temporal"] == "current":
+            states.setdefault(item["code"], set()).add(item["state"])
+    return {code for code, values in states.items() if {"present", "absent"} <= values}
+
+
+def record_progress(conv, text):
+    """Update a clear self-reference without treating improvement as resolution."""
+    active = conv["confirmed_symptoms"]
+    if len(active) != 1 or conv.get("focus") == "mental_health" or conv.get("pending_paused") == "pause":
+        return None
+    code = active[0]
+    fact = conv["facts"][code]
+    if (conv["turn_count"] - fact["turn"] > 5
+            or conv.get("last_other_report", -1) > fact["turn"]):
+        return None
+    phrase = dialogue_phrase(text)
+    if re.search(r"\bhoi hoi\b", phrase):
+        fact["severity"] = "low"
+        wording = "đang ở mức nhẹ"
+    else:
+        worsened = re.search(r"\b(?:nang|te hon|kho chiu hon)\b", phrase)
+        fact["trend"] = "worse" if worsened else "improving"
+        wording = "nặng hơn" if worsened else "đã đỡ hơn"
+    fact["turn"] = conv["turn_count"]
+    return code, wording
 
 
 def pick_question(conv, inference, *, only_if_close=False):

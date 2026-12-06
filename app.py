@@ -40,8 +40,8 @@ from flask import Flask, Response, has_request_context, jsonify, render_template
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.exceptions import HTTPException
 from conversation import (
-    FACT_STATE_LABELS, dialogue_move, merge_facts, new_conversation,
-    reported_condition_updates, reported_condition_views, short_answer_state, understand_turn,
+    FACT_STATE_LABELS, age_scope, age_statement, dialogue_move, merge_facts, new_conversation,
+    reported_condition_updates, reported_condition_views, short_answer_state, understand_turn, unresolved_conflicts,
 )
 from chatbot import (FIELDS, INFORMATIONAL_INTENTS, assess_case, chat_intent, compose_reply, contextual_assessment,
                      dialogue_reply, focus_reply, guidance, next_question, remember, reported_definitions,
@@ -78,7 +78,7 @@ _store_cache = {}
 _store_lock = threading.Lock()
 _rates = defaultdict(deque)
 _rate_lock = threading.Lock()
-PENDING_INTERRUPTS = {"pause", "mental_health", "safety_answer", "safety_recheck", "chat", "greeting"}
+PENDING_INTERRUPTS = {"pause", "mental_health", "safety_answer", "safety_recheck", "chat", "greeting", "off_topic", "information"}
 
 
 def get_store():
@@ -104,10 +104,9 @@ def get_session_data():
                 pass
         session.setdefault("sid", secrets.token_urlsafe(32))
     conv = get_store().load(session["sid"]) or new_conversation()
-    age = conv["profile"].get("age")
-    if conv.get("last_results") and (age is None or age < 18):
+    if conv.get("last_results") and age_scope(conv["profile"]) != "adult":
         conv["last_results"] = []
-        conv["processing"] = {"diagnosis": {"provider": "not_requested", "status": "age_unknown"}}
+        conv["processing"] = {"diagnosis": {"provider": "not_requested", "status": "age_ineligible"}}
     return conv
 
 
@@ -247,6 +246,10 @@ def chat():
     # agreement or denial cannot be bound to a question about an older topic.
     baseline_understood = understand_turn(message, baseline_case, excluded_terms=excluded_terms,
                                           allow_implicit=not (paused or safety_pending))
+    awaiting_age = prior_question.get("field") == "age" and not (paused or safety_pending or other_reports)
+    age_update = age_statement(message, conv["profile"], awaiting=awaiting_age,
+                               confirm_group=awaiting_age and prior_question.get("group_confirmation", False))
+    baseline_understood["age_update"] = age_update
     codes = {code for field in FIELDS.values() for code in baseline_understood.get(field, ())}
     if changes or (codes and (move != "vague" or codes != set(baseline_understood.get("unknown", ())))):
         move = None
@@ -268,7 +271,7 @@ def chat():
             primary, conversational_intent = "emotional_support", "safety_answer"
         else:
             primary, conversational_intent = "emotional_support", "safety_recheck"
-    elif paused and short:
+    elif paused and short and not age_update:
         primary, conversational_intent = "unknown", "confirm_reference"
     if other_reports and primary == "unknown":
         primary, conversational_intent = "medical_symptom", "symptoms"
@@ -283,11 +286,15 @@ def chat():
         primary, conversational_intent = "medical_symptom", "symptoms"
         baseline_understood = safety_understood
     informational = conversational_intent in INFORMATIONAL_INTENTS or conversational_intent == "hypothetical_measurement"
-    clinical = primary in {"medical_symptom", "clarification"} and not informational
+    clinical = (primary in {"medical_symptom", "clarification"} and not informational
+                and conversational_intent not in {"resume", "skip_question"})
     side_turn = primary in {"casual", "off_topic", "unknown", "emotional_support"}
     if side_turn and not (baseline_guard["urgent"] or conv.get("urgent") or other_flags):
         reply = side_reply(conv, message, conversational_intent)
-        if conv.get("pending_question") and (not paused or conversational_intent in PENDING_INTERRUPTS):
+        # Một câu hỏi ngoài lề có thể khiến câu đáp ngắn mất tham chiếu.
+        competing_question = message.rstrip().endswith("?") or re.search(r"\b(?:khong|hong)(?: vay)?[!. ]*$", fold_text(message))
+        interrupts = (conversational_intent != "off_topic" or competing_question or prior_question.get("field") == "age")
+        if conv.get("pending_question") and interrupts and (not paused or conversational_intent in PENDING_INTERRUPTS):
             conv["pending_paused"] = conversational_intent
         if primary == "emotional_support":
             conv["focus"] = "mental_health"
@@ -306,7 +313,8 @@ def chat():
                        processing={"understanding":{"provider":"offline_intent"}, "diagnosis":{"provider":"not_requested"},
                                    "response_provider":"offline_intent"})
     understood = baseline_understood
-    if (clinical and not move and not changes and not other_flags
+    conflicts = unresolved_conflicts(message, baseline_understood) if clinical else set()
+    if (clinical and not move and not changes and not conflicts and not other_flags
             and not baseline_guard["urgent"] and not conv.get("urgent")
             and "mentions" in baseline_understood and (baseline_understood.get("unparsed_complaint")
                                                       or not contextual_assessment(baseline_case))):
@@ -317,10 +325,27 @@ def chat():
     conv["profile_updates"] = {}
     if clinical:
         conv["pending_question"] = baseline_case["pending_question"]
+        understood["age_update"] = age_update
+        if conflicts:
+            understood = {**understood, **{field: [code for code in understood.get(field, ()) if code not in conflicts]
+                                           for field in FIELDS.values()}}
+            understood["unknown"].extend(sorted(conflicts))
         update_profile(conv, message, understood)
         merge_facts(conv, understood)
+        recent = understood.get("confirmed", [])
+        if not recent and prior_question.get("field") in {"duration", "abdominal_duration"}:
+            recent = conv["confirmed_symptoms"]
+        for field in ("abdominal_duration", "duration"):
+            if len(recent) == 1 and (onset := conv["profile_updates"].get(field)):
+                conv["facts"][recent[0]]["duration"] = onset
+                break
         if conv["pending_question"] != prior_question or conv["profile_updates"] or codes or changes:
             conv.pop("pending_paused", None)
+        pending_field = (conv.get("pending_question") or {}).get("field", "")
+        if ((pending_field == "duration" and not conv["confirmed_symptoms"])
+                or (pending_field.startswith("headache_") and "headache" not in conv["confirmed_symptoms"])
+                or (pending_field.startswith("abdominal_") and "abdominal_pain" not in conv["confirmed_symptoms"])):
+            conv["pending_question"] = None
     if changes and clinical:
         reports = conv.setdefault("reported_conditions", {})
         for code, item in changes.items():
@@ -330,6 +355,8 @@ def chat():
             reports[code] = item
         if (conv.get("pending_question") or {}).get("condition") in changes:
             conv["pending_question"] = None
+    if conversational_intent == "information" and conv.get("pending_question"):
+        conv["pending_paused"] = "information"
     guard = assess_safety(safety_text, conv)
     # A warning is retained for this session; a language model or later unrelated
     # message cannot silently dismiss an earlier safety event.
@@ -355,25 +382,51 @@ def chat():
     else:
         profile = conv.get("profile", {})
         if present or profile.get("temperature_c") is not None:
-            matched = assess_case(conv)
+            matched = assess_case(conv, corroborate=not conflicts)
             if matched is not None:
                 inference = matched
                 diagnosis = matched["diagnosis"]
             else:
-                inference["needs_age"] = (profile.get("age") is None and bool(present) and
+                inference["needs_age"] = (age_scope(profile) == "unknown" and bool(present) and
                                           conversational_intent in {"assessment", "care"})
-                diagnosis = {"provider": "knowledge_base", "status": "age_unknown" if inference["needs_age"] else "uncertain"}
+                status = {"unknown": "age_unknown", "minor": "age_ineligible"}.get(age_scope(profile), "insufficient_evidence")
+                diagnosis = {"provider": "knowledge_base", "status": status}
         suggestions = understood.get("language_suggestions", [])
         has_update = changes or conv["profile_updates"] or any(understood.get(field) for field in FIELDS.values())
         clarify = (conversational_intent == "symptoms" and not has_update
                    and (not suggestions or inference.get("priority"))
                    and (present or conv.get("reported_conditions") or conv.get("pending_question")
                         or understood.get("unparsed_complaint")))
-        if conversational_intent == "hypothetical_measurement":
+        if conflicts and not inference.get("priority"):
+            inference = {"results": [], "uncertain": True, "gap": 0}
+            diagnosis = {"provider": "knowledge_base", "status": "conflicting_evidence"}
+            label = ", ".join(symptoms_to_vietnamese(sorted(conflicts))).lower()
+            reply = f"Mình hiểu lời kể về {label} theo hai cách khác nhau. Hiện bạn còn thấy dấu hiệu nào trong số đó?"
+            if len(conflicts) == 1:
+                symptom = next(iter(conflicts))
+                reply = f"Mình chưa rõ hiện bạn còn {label} hay đã hết. Bạn xác nhận giúp mình nhé."
+                conv["pending_question"] = {"kind": "clarification", "symptom": symptom,
+                                            "text": f"Hiện bạn còn {label} không?"}
+        elif conversational_intent == "resume" and not inference.get("priority"):
+            question = conv.get("pending_question")
+            conv.pop("pending_paused", None)
+            conv["focus"] = "symptoms"
+            reply = "Ừ, mình quay lại phần sức khỏe nhé. "
+            reply += question["text"] if question else "Bạn muốn bổ sung điều gì?"
+        elif conversational_intent == "skip_question" and not inference.get("priority"):
+            conv["pending_question"] = None
+            conv.pop("pending_paused", None)
+            reply = "Ừ, mình bỏ qua câu đó. Bạn có thể kể tiếp điều thấy quan trọng."
+        elif conversational_intent == "age_preference" and not inference.get("priority"):
+            reply = "Được, bạn có thể bỏ qua phần tuổi. Mình vẫn có thể ghi nhận dấu hiệu và trao đổi thông tin sức khỏe chung."
+        elif (age_update and not (present or codes or changes or inference.get("priority"))
+              and set(conv["profile_updates"]) <= set(age_update)):
+            reply = "Mình đã ghi nhận thông tin về tuổi. Bạn có thể kể điều muốn hỏi về sức khỏe."
+        elif conversational_intent == "hypothetical_measurement":
             reply = focus_reply(conv, inference, "clarification", message)
         elif move:
             reply = dialogue_reply(conv, inference, move, message, understood)
-        elif (primary == "clarification" and profile.get("age") is None and not inference.get("priority")
+        elif (primary == "clarification" and age_scope(profile) == "unknown" and not inference.get("priority")
               and prior_question.get("symptom") in codes and codes == {prior_question["symptom"]}):
             symptom = prior_question["symptom"]
             label = symptoms_to_vietnamese([symptom])[0].lower()
@@ -397,7 +450,7 @@ def chat():
             conv["focus"] = "symptoms"
         elif clarify:
             conv.pop("focus", None)
-    if newly_resolved and not guard["urgent"]:
+    if newly_resolved and present and not (guard["urgent"] or other_flags):
         reply += "\n\nĐã ghi nhận triệu chứng đã hết: " + ", ".join(newly_resolved) + "."
     temperature = conv["profile_updates"].get("temperature_c")
     if (temperature is not None and not guard["urgent"]
@@ -452,7 +505,8 @@ def reset():
 @app.get("/api/status")
 def status():
     model = local_model()
-    return jsonify(status="running", version="7.0-simple", nlp_version="3.0.3", intent_router_version="phase1.4", session_type="server-side-sqlite",
+    return jsonify(status="running", version="7.0-simple", nlp_version="3.0.3", intent_router_version="phase1.4",
+                   diagnostic_reasoning_version="phase2", session_type="server-side-sqlite",
                    backend="Sourced assessment + DDXPlus cross-check" if model else "Sourced assessment",
                    clinical_validation="not_established",
                    disease_scope=sorted({code for topic in guidance() for code in topic["diseases"]}),
@@ -473,6 +527,8 @@ def case_summary():
         lines.append("Thời gian đau bụng: " + conv["profile"]["abdominal_duration"])
     if (temperature := conv["profile"].get("temperature_c")) is not None:
         lines.append("Nhiệt độ đã báo — " + format_temperature(temperature))
+    if (side := conv["profile"].get("headache_laterality")) is not None:
+        lines.append("Bên đau đầu: " + side)
     for key,label in [("impact","Mức ảnh hưởng sinh hoạt"),("headache_side","Vị trí đau đầu"),
                       ("headache_quality","Tính chất đau đầu"),("abdominal_location","Vị trí đau bụng")]:
         if conv.get("profile",{}).get(key):

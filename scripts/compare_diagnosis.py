@@ -21,12 +21,14 @@ from diagnosis_training import (
 from engine import run_inference
 
 
-def unused_test_rows(dataset):
+def unused_test_rows(dataset, *, seed=SEED + 101, excluded=(), per_label=100):
     """Reserve a fixed sample from the official test split after group exclusions."""
     seen = {case.group for part in dataset.splits.values() for case in part}
+    seen.update(case.group for case in excluded)
     old_ids = {case.row_id for case in dataset.splits["test"]}
+    old_ids.update(case.row_id for case in excluded)
     labels = {case.label for case in dataset.splits["train"]}
-    rng = random.Random(SEED + 101)
+    rng = random.Random(seed)
     candidates, counts = defaultdict(list), Counter()
     with zipfile.ZipFile(ddx_archive()) as archive:
         evidence = json.loads(archive.read("release_evidences.json"))
@@ -38,7 +40,7 @@ def unused_test_rows(dataset):
                     continue
                 counts[label] += 1
                 bucket = candidates[label]
-                if len(bucket) < 150:
+                if len(bucket) < per_label + per_label // 2:
                     bucket.append((index, row))
                 else:
                     slot = rng.randrange(counts[label])
@@ -55,7 +57,7 @@ def unused_test_rows(dataset):
             seen.add(group)
             fresh.append(Case(f"test:{index}", group, features, label, partial, dialogue))
             kept += 1
-            if kept == 100:
+            if kept == per_label:
                 break
     return fresh
 
