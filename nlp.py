@@ -492,8 +492,8 @@ def fold_assertions(text: str) -> str:
 
 
 OTHER_PERSON = re.compile(
-    r"\b(?:(?:me|ma|bo|ba|bà|con|ban|anh|chi|em|vo|chong|ong|chu|bac|cô|anh nha|chi nha|"
-    r"ong noi|ong ngoai|bà noi|bà ngoai|em gai|anh trai) (?:toi|tui|minh)|"
+    r"\b(?:(?:me|ma|cha|bo|ba|bà|con|ban|anh|chi|em|vo|chong|ong|chu|bac|cô|anh nha|chi nha|"
+    r"ong noi|ong ngoai|bà noi|bà ngoai|em gai|anh trai) (?:cua )?(?:toi|tui|minh|em)|"
     r"nguoi nha|anh ay|(?:co|cô) ay|ong ay|ba ay|bà ay|benh nhan|bả|ổng|ảnh(?! huong\b))\b"
 )
 SELF_AT_START = re.compile(
@@ -505,7 +505,9 @@ SELF_AT_START = re.compile(
 def subject_text(text):
     # Keep the distinction between "ba" and "bà" when grouping reports.
     clean = re.sub(r"\b(?:mà|bộ|còn)\b", ", ", " ".join(unicodedata.normalize("NFC", text).lower().split()))
-    clean = re.sub(r"\b(bạn|ban)\s+ch(?:ỉ|i)\s+(?=(?:tôi|toi|tui|mình|minh)\b)", r"\1 chi_verb ", clean)
+    clean = re.sub(r"^theo (?:ý |y )?(?:bạn|ban)\s+(?=(?:em|tôi|toi|tui|mình|minh)\s+(?:có thể|co the|nên|nen)\b)",
+                   "", clean)
+    clean = re.sub(r"\b(bạn|ban)\s+ch(?:ỉ|i)\s+(?=(?:tôi|toi|tui|mình|minh|em)\b)", r"\1 chi_verb ", clean)
     names = {"bà", "bả", "cô", "ổng", "ảnh"}
     return "".join(part if part in names else fold_text(part) for part in re.split(r"(\b(?:bà|bả|cô|ổng|ảnh)\b)", clean))
 
@@ -636,6 +638,7 @@ def _context_patterns():
 _QUOTED = re.compile(r'“[^”]*”|«[^»]*»|"[^"]*"|‘[^’]*’')
 _QUOTE_FRAME = re.compile(
     r"\b(?:doc|dua|lay) (?:mot )?(?:vi du|dong|cau|cum tu|bai mau)|"
+    r"\b(?:doc|xem|tham khao|trich tu) (?:trong |mot )?(?:huong dan|tai lieu|bai viet|bai bao|sach)\b|"
     r"\b(?:trich|bai mau|nguoi ta viet|vi du|chang han|cum tu)\b"
 )
 _NON_FACTUAL = re.compile(
@@ -646,6 +649,8 @@ _NON_FACTUAL = re.compile(
 )
 _FACTUAL_RETURN = re.compile(r"\b(?:nhung|con|ma) (?=(?:thuc ra|that ra|thuc te|hien tai|hien gio|bay gio|"
                              r"(?:toi|tui|minh|em) (?:do lai|vua do|dang))\b)")
+_UNVERIFIED_CAUSE = re.compile(r"\b(?:chac|co le|hinh nhu|doan(?: la)?|nghi(?: la)?) do\b")
+UNFINISHED_RECOVERY = re.compile(r"\b(?:chua|khong|chang)(?: (?:he|da))? (?:het|khoi|dut)(?: han)?\b")
 
 
 def _mask_quotes(text, *, already_folded=False):
@@ -710,6 +715,13 @@ def factual_text(text):
                     if (span := view.span(0, len(view.text))) is not None)
 
 
+def before_unverified_cause(text):
+    view = search_view(TextView.from_text(text))
+    if (cue := _UNVERIFIED_CAUSE.search(view.text)) and (span := view.span(*cue.span())):
+        return text[:span[0]]
+    return text
+
+
 def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = False, excluded_terms=()) -> Dict:
     """Extract explicit mentions and use the latest clause for each symptom.
 
@@ -726,6 +738,12 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                     r"(đau|tức|dau|tuc)\b", r"\2 \3 \1")
     norm = norm.sub(chest + r" ((?:(?:thì|đang|bị|cũng|vẫn|lại|thi|dang|bi|cung|van|lai) ){0,2})"
                     r"(?=(?:đau|tức|dau|tuc)\b)", r"\2\1 ")
+    possessive_pain = r"\b(bụng|bung|lưng|lung|đầu|dau) (?:của |cua )?" + owner
+    norm = norm.sub(possessive_pain + r" ((?:(?:không|hổng|hông|khong|chưa|chua|hết|het|đã|da|giờ|gio|nay|cứ|cu|vẫn|van|đang|dang|bị|bi|thì|thi|bắt đầu|bat dau) ){0,3})(đau|dau|nhức|nhuc)\b",
+                    r"\2\3 \1")
+    # Bộ phận đứng trước trạng thái hết/không đau vẫn cùng phạm vi assertion.
+    norm = norm.sub(r"\b(đầu|bụng|lưng|bung|lung) ((?:đã |da |giờ |gio |nay |thì |thi ){0,2}"
+                    r"(?:hết|het|không còn|khong con|không|khong|hổng)) (đau|dau|nhức|nhuc)\b", r"\2 \3 \1")
     # Disambiguate Vietnamese “nó” from the spelling of English negation.
     # Keep “vã” as a verb and “và” as a coordination boundary after folding accents.
     folded = search_view(dialect_view(norm.sub(r"\bnó\b", "n0").sub(r"\bvã\b", "va_verb")))
@@ -770,8 +788,9 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
         for match in re.finditer(head_pattern,clause):
             candidates.append((match.start(),match.end(),"headache",match[0]))
         for code, pattern in (
-            ("headache", r"\b(?:cai )?dau(?: (?:toi|tui|minh|em))?(?: (?:cu|van|dang|bi|lai|gio|thi|hoi)){0,3} (?:dau|nhuc|nhoi)\b"),
+            ("headache", r"\b(?:cai )?dau(?: (?:toi|tui|minh|em))?(?: (?:cu|van|dang|bi|lai|gio|thi|hoi|moi|bat dau)){0,3} (?:dau|nhuc|nhoi)\b"),
             ("chest_pain", r"\bnguc(?: (?:cua )?(?:toi|tui|minh|em))?(?: (?:cu|van|dang|bi|lai|gio|thi|hoi)){0,3} (?:dau|tuc|nhoi)\b"),
+            ("abdominal_pain", r"\bbung(?: (?:cu|van|dang|bi|lai|gio|thi|hoi|moi)){1,3} (?:dau|quan)\b"),
             ("runny_nose", r"\bmui(?: (?:toi|tui|minh|em))? (?:thi|cu|van|dang) chay nuoc\b"),
             ("burning_urination", r"\b(?:di )?tieu (?:vua |thi |la |thay |bi )+(?:buot|rat|dau)\b"),
             ("dizziness", r"\bchoang khi dung (?:day|len)\b"),
@@ -797,25 +816,29 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
         for index, (begin, finish, code, key) in enumerate(accepted):
             prefix = clause[:begin]
             suffix = clause[finish:accepted[index + 1][0]] if index + 1 < len(accepted) else clause[finish:]
+            if re.search(r"\b(?:khong|chang|chua) (?:phai )?(?:la )?(?:do|vi)(?: (?:bi|co|thay))?\s*$", prefix):
+                continue
             if (re.match(r"\s*(?:vu|chuyen|ve)\b", prefix) and re.match(r"\s+thi\s+(?:toi|tui|minh|em)\b", suffix)
                     and any(other[2] == code for other in accepted[index + 1:])):
                 continue
             state = "present"
-            uncertainty = re.sub(r"\b(?:khong|chang|chua) (?:ro|biet)\s+(?:tai sao|vi sao|nguyen nhan|sao)\b", "", prefix)
+            assertion_prefix = UNFINISHED_RECOVERY.sub("", prefix)
+            uncertainty = re.sub(r"\b(?:khong|chang|chua) (?:ro|biet)\s+(?:tai sao|vi sao|nguyen nhan|sao)\b", "", assertion_prefix)
             uncertainty = re.sub(r"\b(?:o chua|chua mieng)\b", "", uncertainty)
             question_about_sign = (re.search(r"\bco\s*$", prefix)
                                    and re.fullmatch(r"\s+khong(?: (?:ta|vay))?\s*", suffix))
-            past = _past_mention(prefix, suffix)
+            event_suffix = _UNVERIFIED_CAUSE.split(suffix, maxsplit=1)[0]
+            past = _past_mention(prefix, event_suffix)
             double_negative = re.search(r"\b(?:khong|chang) phai (?:la )?(?:khong|chang|chua)\b", uncertainty)
             if (question_about_sign or double_negative or
                     re.search(r"\b(?:khong ro|chua ro|(?:khong|chua) chac|khong biet|chua biet|chang ro|chang chac|chang biet|co le|hinh nhu)\b", uncertainty)):
                 state = "unknown"
-            elif (re.search(r"\b(?:da het|het|khong con|da khoi)\b", prefix)
-                  or (re.search(r"\bkhong\b", prefix) and re.match(r"\s+nua\b", suffix))
-                  or re.match(r"\s+(?:da het|het roi|dut roi|khoi roi)\b", suffix)):
-                state = "resolved"
             elif past:
                 state = "unknown"
+            elif (re.search(r"\b(?:da het|het|khong con|da khoi)\b", assertion_prefix)
+                  or (re.search(r"\bkhong\b", assertion_prefix) and re.match(r"\s+nua\b", suffix))
+                  or re.match(r"\s+(?:da het|het roi|dut roi|khoi roi)\b", suffix)):
+                state = "resolved"
             elif (re.search(r"\b(?:khong|chang|chua|no|not|without)\b", uncertainty)
                   or re.fullmatch(r"\s+(?:la|thi) (?:khong|chua) co(?: (?:nghen|nhe|nha|dau))?\s*", suffix)):
                 state = "absent"
@@ -836,6 +859,7 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
             span = view.span(begin, finish)
             mention = {"code": code, "state": state, "intensity": intensity, "evidence": text[slice(*span)] if span else "",
                        "context": clause[:begin] + " [SYM] " + clause[finish:], "span": span,
+                       "clause_span": view.span(0, len(clause)),
                        "normalized_span": (begin, finish), "match_text": clause[begin:finish],
                        "entity_type": "SYMPTOM", "method": "dictionary_or_rule",
                        "confidence": None, "experiencer": "other" if allow_other_subject else "self",
@@ -871,8 +895,9 @@ def original_text(text, span):
 
 
 def _past_mention(prefix, suffix):
-    history = r"\b(?:truoc day|hom qua|hom kia|hom truoc|toi qua|bua (?:qua|truoc|kia)|hoi sang|luc truoc)\b"
-    continuing = r"\b(?:van|tu (?:bua )?(?:hom (?:qua|kia|truoc)|toi qua|qua|kia|truoc|hoi sang|luc truoc))\b"
+    history = (r"\b(?:truoc day|truoc kia|hoi truoc|nam ngoai|da tung|tung (?:bi|mac|co|thay)|"
+               r"hom qua|hom kia|hom truoc|toi qua|bua (?:qua|truoc|kia)|hoi sang|luc truoc)\b")
+    continuing = r"\b(?:van|tu (?:bua )?(?:hom (?:qua|kia|truoc)|toi qua|qua|kia|truoc|hoi sang|luc truoc|nam ngoai))\b"
     return bool(re.search(history, prefix + " " + suffix) and not re.search(continuing, prefix + " " + suffix))
 
 

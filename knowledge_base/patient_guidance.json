@@ -490,11 +490,11 @@
         },
         {
           "field": "headache_side",
-          "text": "Bạn thấy nhói ở một bên, cả đầu hay một vị trí cụ thể nào?"
+          "text": "Bạn thấy đau ở một bên, cả đầu hay một vị trí cụ thể nào?"
         },
         {
           "field": "headache_episode",
-          "text": "Mỗi cơn nhói thường kéo dài vài giây, vài phút hay lâu hơn?"
+          "text": "Mỗi cơn kéo dài khoảng bao lâu?"
         },
         {
           "field": "impact",
@@ -503,7 +503,7 @@
       ]
     },
     "abdominal": {
-      "assessment": "Đau bụng kèm buồn nôn hướng tới nhóm triệu chứng tiêu hóa, nhưng cần biết vị trí và diễn biến đau để phân biệt nguyên nhân. Nếu kèm tiêu chảy hoặc nôn, có thể liên quan một bệnh lý tiêu hóa cấp; nếu kèm đầy bụng hoặc ợ nóng sau ăn, có thể liên quan khó tiêu. Hiện chưa đủ để kết luận một bệnh cụ thể.",
+      "assessment": "Đau bụng có nhiều nguyên nhân. Vị trí, diễn biến và những dấu hiệu đi kèm giúp phân biệt. Hiện chưa đủ căn cứ để xác định nguyên nhân.",
       "care": "Nghỉ ngơi, ghi lại vị trí và diễn biến cơn đau; nếu buồn nôn, có thể thử uống từng ngụm nhỏ khi vẫn uống được. Tránh tự chọn thuốc điều trị nguyên nhân khi chưa rõ bệnh.",
       "seek": "Cần khám nếu đau kéo dài, tái diễn hoặc tăng lên; khám sớm nếu đang mang thai hay nôn liên tục không giữ được nước. Đau đột ngột dữ dội, nôn ra máu, phân đen hoặc ngất cần trợ giúp khẩn cấp.",
       "sources": [

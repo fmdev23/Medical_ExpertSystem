@@ -1,5 +1,6 @@
 """Conversation facts; explicit latest assertions override earlier states."""
 import re
+import unicodedata
 from nlp import assertion_clauses, extract_symptoms_with_context, factual_text, fold_assertions, symptoms_to_vietnamese
 
 
@@ -18,7 +19,8 @@ FACT_STATE_LABELS = {"present": "Đang có", "absent": "Không có", "resolved":
 
 def reported_condition_updates(text, conv, definitions):
     """Capture what the user says about a condition and its evidence separately."""
-    folded = re.sub(r"[-‐‑–—]", " ", fold_assertions(re.sub(r"\bvì\b", ",", text, flags=re.I)))
+    clean = condition_terms(text, definitions)
+    folded = re.sub(r"[-‐‑–—]", " ", fold_assertions(re.sub(r"\bvì\b", ",", clean, flags=re.I)))
     pending = (conv.get("pending_question") or {}).get("condition")
     updates = {}
     for clause in assertion_clauses(folded):
@@ -70,6 +72,23 @@ def reported_condition_updates(text, conv, definitions):
     return updates
 
 
+def condition_terms(text, definitions):
+    """Giữ tên viết không dấu, loại từ có dấu khác tên bệnh một từ."""
+    canonical = {}
+    for details in definitions.values():
+        name = details["name"].casefold()
+        key = fold_assertions(name)
+        if " " not in key and key in details["aliases"]:
+            canonical[key] = name
+    def disambiguate(match):
+        word = match[0]
+        literal = unicodedata.normalize("NFC", word).casefold()
+        key = fold_assertions(literal)
+        expected = canonical.get(key)
+        return " " * len(word) if expected and literal not in {key, expected} else word
+    return re.sub(r"\b[^\W\d_]+\b", disambiguate, text)
+
+
 def reported_condition_views(conv, definitions):
     return [{"id": code, "name": definitions[code]["name"], "state": item["state"],
              "label": REPORT_STATES[item["state"]]}
@@ -106,7 +125,7 @@ def stated_age(text, *, bare=False, known=None):
         if match and int(match[1]) <= 120:
             return int(match[1])
     for part in re.split(r"[.,;!]|(?<=\?)|\b(?:nhung|hien tai|bay gio)\b", fold_assertions(report)):
-        part = re.sub(r"^\s*(?:a|da|ua|xin loi)\s+", "", part)
+        part = re.sub(r"^\s*(?:a|da|ua|xin loi|rieng|ve phan)\s+", "", part)
         match = re.match(r"\s*(?:(?:nam nay|nay|da|vua tron|tron)\s+)*(?:(?:toi|tui|minh|em|chau|con)"
                          r"\s+(?:(?:nam nay|da|moi|vua tron|tron|duoc)\s+)*)?(\d{1,3})\s+tuoi\b", part)
         if not match:
@@ -184,6 +203,8 @@ def dialogue_move(text):
                     r"(?:dua vao|dua vo|can cu vao) (?:dau|gi)(?: ma noi vay| vay)?(?: ban)?|"
                     r"(?:ban )?(?:dang )?hoi (?:chi|gi)(?: vay)?|sao (?:ban )?hoi vay|tai sao lai nhu vay)", phrase):
         return "explanation"
+    if re.fullmatch(r"(?:cai|chuyen|vu|cau) (?:vua (?:noi|nay)|hoi nay|luc nay|nay|do|kia)(?: do| day)?", personal):
+        return "reference"
     trend = re.sub(r"^(?:(?:gio|bay gio|hom nay|nay|hien tai) )?(?:thay |cam thay )?", "", personal)
     if re.fullmatch(r"(?:van vay|cung vay(?: ha)?|y chang(?: cu)?|nhu cu|van nhu cu|chua thay doi|chua do(?: hon)?)", trend):
         return "unchanged"
@@ -238,9 +259,44 @@ def understand_turn(text, conv, method="dictionary", *, excluded_terms=(), allow
     if short and pending["symptom"] not in codes:
         result.setdefault(short,[]).append(pending["symptom"])
     if pending and pending.get("symptom") in codes:
-        conv["pending_question"]=None
+        only_past = any(m["code"] == pending["symptom"] and m.get("temporal") == "past"
+                        and m["state"] == "unknown" for m in result.get("mentions", ()))
+        if not only_past:
+            conv["pending_question"]=None
     return result
 
+
+
+CORRECTION_CUE = re.compile(r"\b(?:noi (?:nham|lon|lai)|dinh chinh|y (?:toi|tui|minh|em) la|(?:thuc|that) ra|xin loi)\b")
+BOWEL_ACTION = r"(?:di (?:ngoai|cau|tieu tien))"
+
+
+def bowel_observation(text, conv, understood, *, allow_reference=True):
+    """Ghi số lần/tính chất phân và chỉ đính chính facts khi có tham chiếu rõ."""
+    phrase = dialogue_phrase(factual_text(text))
+    if not phrase or (text.rstrip().endswith("?") and not re.search(r"\b(?:toi|tui|minh|em)\b", phrase)):
+        return {}
+    bowel = {}
+    if re.search(r"\bphan (?:van |thi |la )?(?:binh thuong|thanh khuon)\b", phrase):
+        bowel["bowel_form"] = "bình thường"
+    if re.search(rf"\b(?:it (?:khi )?{BOWEL_ACTION}|{BOWEL_ACTION} it(?: hon)?|"
+                 rf"khong {BOWEL_ACTION} (?:thuong(?: xuyen)?|nhieu|may))\b", phrase):
+        bowel["bowel_frequency"] = "ít"
+    elif re.search(rf"\b(?:khong|chua) (?:co )?{BOWEL_ACTION}(?: (?:lan nao|dau|roi|hom nay))*\s*$", phrase):
+        bowel["bowel_frequency"] = "chưa đi"
+    if bowel.get("bowel_form") and re.search(r"\bit (?:mac|uon di|muon di)(?: ngoai| cau)?\b", phrase):
+        bowel["bowel_frequency"] = "ít"
+    previous = conv["facts"].get("diarrhea", {})
+    corrections = CORRECTION_CUE.search(phrase)
+    recent = previous.get("state") == "present" and conv["turn_count"] - previous["turn"] <= 5
+    literal = any("diarrhea" in understood.get(field, ()) for field in SHORT_ANSWERS)
+    if allow_reference and recent and corrections and not literal:
+        if bowel.get("bowel_form"):
+            understood.setdefault("denied", []).append("diarrhea")
+        elif bowel.get("bowel_frequency") == "chưa đi":
+            understood.setdefault("unknown", []).append("diarrhea")
+            bowel["retracted"] = "diarrhea"
+    return bowel
 
 
 def merge_facts(conv, result):
@@ -260,6 +316,8 @@ def merge_facts(conv, result):
                 item["temporal"] = mention["temporal"]
                 if state == "present" and mention.get("severity") in {"low", "high"}:
                     item["severity"] = mention["severity"]
+                if state == "present" and mention.get("duration"):
+                    item["duration"] = mention["duration"]
             conv["facts"][code] = item
             if state == "present":
                 conv["intensities"][code] = result.get("intensities", {}).get(code, 1.0)
@@ -273,13 +331,18 @@ def merge_facts(conv, result):
 
 
 def unresolved_conflicts(text, understood):
-    """A same-turn contradiction needs clarification unless the speaker corrects it."""
-    if re.search(r"\b(?:noi (?:nham|lon|lai)|dinh chinh|y (?:toi|tui) la|thuc ra)\b", fold_assertions(text)):
-        return set()
+    """Chỉ áp dụng tín hiệu đính chính cho dấu hiệu ngay sau nó."""
     states = {}
-    for item in understood.get("all_mentions", ()):
+    mentions = sorted((m for m in understood.get("all_mentions", ()) if m.get("span")), key=lambda m: m["span"])
+    end = 0
+    for item in mentions:
+        start, stop = item["span"]
         if item["temporal"] == "current":
-            states.setdefault(item["code"], set()).add(item["state"])
+            values = states.setdefault(item["code"], set())
+            if start >= end and CORRECTION_CUE.search(fold_assertions(text[end:start])):
+                values.clear()
+            values.add(item["state"])
+        end = max(end, stop)
     return {code for code, values in states.items() if {"present", "absent"} <= values}
 
 

@@ -40,11 +40,11 @@ from flask import Flask, Response, has_request_context, jsonify, render_template
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.exceptions import HTTPException
 from conversation import (
-    FACT_STATE_LABELS, age_scope, age_statement, dialogue_move, merge_facts, new_conversation,
+    FACT_STATE_LABELS, age_scope, age_statement, bowel_observation, dialogue_move, merge_facts, new_conversation,
     reported_condition_updates, reported_condition_views, short_answer_state, understand_turn, unresolved_conflicts,
 )
 from chatbot import (FIELDS, INFORMATIONAL_INTENTS, assess_case, chat_intent, compose_reply, contextual_assessment,
-                     dialogue_reply, focus_reply, guidance, next_question, remember, reported_definitions,
+                     dialogue_reply, focus_reply, guidance, next_question, remember, reported_definitions, symptom_times,
                      understand_automatic, update_profile)
 from diagnosis import local_model
 from diagnosis_data import DEMO_LABELS
@@ -217,6 +217,8 @@ def chat():
             reply = emergency_reply(current_flags)
         elif other_flags:
             reply = emergency_reply(other_flags, other_person=True)
+            conv["last_results"] = []
+            conv["processing"] = {"diagnosis": {"provider": "safety_rules"}, "response_provider": "safety_rules"}
         else:
             reply = "Mô tả có nhắc đến người khác. Bạn có thể bắt đầu phiên mới để ghi riêng triệu chứng của người đó."
         remember(conv, original_message, reply)
@@ -230,8 +232,7 @@ def chat():
                        language_entities=sorted(other_entities, key=lambda item: item["span"]),
                        reported_conditions=reported_condition_views(conv, definitions),
                        processing=conv.get("processing", {}), followup=None,
-                       pending_question=None if urgent else conv.get("pending_question"),
-                       results=[] if urgent else conv.get("last_results", []))
+                       pending_question=conv.get("pending_question"), results=conv.get("last_results", []))
     conversational_intent = chat_intent(message)
     informational = conversational_intent in INFORMATIONAL_INTENTS
     changes = {} if informational else reported_condition_updates(message, conv, definitions)
@@ -246,6 +247,9 @@ def chat():
     # agreement or denial cannot be bound to a question about an older topic.
     baseline_understood = understand_turn(message, baseline_case, excluded_terms=excluded_terms,
                                           allow_implicit=not (paused or safety_pending))
+    bowel = {} if informational else bowel_observation(
+        message, conv, baseline_understood, allow_reference=not (paused or safety_pending or other_reports))
+    baseline_understood["bowel_update"] = bowel
     awaiting_age = prior_question.get("field") == "age" and not (paused or safety_pending or other_reports)
     age_update = age_statement(message, conv["profile"], awaiting=awaiting_age,
                                confirm_group=awaiting_age and prior_question.get("group_confirmation", False))
@@ -314,7 +318,7 @@ def chat():
                                    "response_provider":"offline_intent"})
     understood = baseline_understood
     conflicts = unresolved_conflicts(message, baseline_understood) if clinical else set()
-    if (clinical and not move and not changes and not conflicts and not other_flags
+    if (clinical and not move and not changes and not bowel and not conflicts and not other_flags
             and not baseline_guard["urgent"] and not conv.get("urgent")
             and "mentions" in baseline_understood and (baseline_understood.get("unparsed_complaint")
                                                       or not contextual_assessment(baseline_case))):
@@ -332,13 +336,12 @@ def chat():
             understood["unknown"].extend(sorted(conflicts))
         update_profile(conv, message, understood)
         merge_facts(conv, understood)
-        recent = understood.get("confirmed", [])
-        if not recent and prior_question.get("field") in {"duration", "abdominal_duration"}:
-            recent = conv["confirmed_symptoms"]
-        for field in ("abdominal_duration", "duration"):
-            if len(recent) == 1 and (onset := conv["profile_updates"].get(field)):
-                conv["facts"][recent[0]]["duration"] = onset
-                break
+        if not codes and prior_question.get("field") in {"duration", "abdominal_duration"}:
+            field = prior_question["field"]
+            candidates = (["abdominal_pain"] if field == "abdominal_duration"
+                          and "abdominal_pain" in conv["confirmed_symptoms"] else conv["confirmed_symptoms"])
+            if len(candidates) == 1 and (onset := conv["profile_updates"].get(field)):
+                conv["facts"][candidates[0]]["duration"] = onset
         if conv["pending_question"] != prior_question or conv["profile_updates"] or codes or changes:
             conv.pop("pending_paused", None)
         pending_field = (conv.get("pending_question") or {}).get("field", "")
@@ -422,6 +425,9 @@ def chat():
         elif (age_update and not (present or codes or changes or inference.get("priority"))
               and set(conv["profile_updates"]) <= set(age_update)):
             reply = "Mình đã ghi nhận thông tin về tuổi. Bạn có thể kể điều muốn hỏi về sức khỏe."
+        elif bowel and not inference.get("priority") and codes <= {"diarrhea"}:
+            conversational_intent = "clarification"
+            reply = dialogue_reply(conv, inference, "bowel", message, understood)
         elif conversational_intent == "hypothetical_measurement":
             reply = focus_reply(conv, inference, "clarification", message)
         elif move:
@@ -487,7 +493,7 @@ def chat():
                          unknown=symptoms_to_vietnamese(conv.get("unknown_symptoms",[])),
                          turn=conv["turn_count"], intent="symptom", primary_intent=primary, conversation_intent=conversational_intent,
                          llm_fallback=wording["status"]=="fallback",processing=processing,
-                         followup=followup, pending_question=None if other_flags else conv.get("pending_question"), facts=conv["facts"],
+                         followup=followup, pending_question=conv.get("pending_question"), facts=conv["facts"],
                          language_entities=literal_entities,
                          language_candidates=original_annotations(
                              self_view, original_message, understood.get("language_candidates", ())),
@@ -506,7 +512,7 @@ def reset():
 def status():
     model = local_model()
     return jsonify(status="running", version="7.0-simple", nlp_version="3.0.3", intent_router_version="phase1.4",
-                   diagnostic_reasoning_version="phase2", session_type="server-side-sqlite",
+                   diagnostic_reasoning_version="phase2", hardening_version="2.1", session_type="server-side-sqlite",
                    backend="Sourced assessment + DDXPlus cross-check" if model else "Sourced assessment",
                    clinical_validation="not_established",
                    disease_scope=sorted({code for topic in guidance() for code in topic["diseases"]}),
@@ -521,16 +527,16 @@ def case_summary():
     conv = get_session_data()
     from nlp import SYMPTOM_DISPLAY
     lines = ["Y-AI — TÓM TẮT THÔNG TIN TRƯỚC KHI KHÁM", "Số lượt: " + str(conv["turn_count"])]
-    if conv.get("profile",{}).get("duration"):
-        lines.append("Thời gian bạn đã mô tả: " + conv["profile"]["duration"])
-    if conv.get("profile", {}).get("abdominal_duration"):
+    lines.extend(symptom_times(conv))
+    if not conv["facts"].get("abdominal_pain", {}).get("duration") and conv.get("profile", {}).get("abdominal_duration"):
         lines.append("Thời gian đau bụng: " + conv["profile"]["abdominal_duration"])
     if (temperature := conv["profile"].get("temperature_c")) is not None:
         lines.append("Nhiệt độ đã báo — " + format_temperature(temperature))
     if (side := conv["profile"].get("headache_laterality")) is not None:
         lines.append("Bên đau đầu: " + side)
     for key,label in [("impact","Mức ảnh hưởng sinh hoạt"),("headache_side","Vị trí đau đầu"),
-                      ("headache_quality","Tính chất đau đầu"),("abdominal_location","Vị trí đau bụng")]:
+                      ("headache_quality","Tính chất đau đầu"),("abdominal_location","Vị trí đau bụng"),
+                      ("bowel_form","Tính chất phân"),("bowel_frequency","Tần suất đi ngoài")]:
         if conv.get("profile",{}).get(key):
             lines.append(label+": "+str(conv["profile"][key]))
     lines += ["", "Dữ kiện hiện tại:"]

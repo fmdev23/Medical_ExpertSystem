@@ -85,6 +85,10 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
         return "health_information", "information"
     if move == "explanation":
         return ("clarification", move) if (pending or conv["facts"]) else ("unknown", "clarification")
+    if move == "reference" and (pending or conv["facts"]):
+        return "clarification", move
+    if understood.get("bowel_update") and not has_physical:
+        return "clarification", "symptoms"
     if not has_physical and not changes and (feeling or re.search(r"\b(?:tu tu|tu sat|tu lam (?:hai|dau)|muon chet)\b", phrase)):
         return "emotional_support", "mental_health"
     if not has_physical and re.search(r"\bmet\b", phrase) and not re.search(r"\b(?:met moi|hut hoi|van dong|leo cau thang|di bo)\b", phrase):

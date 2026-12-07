@@ -6,14 +6,14 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { checkSessionControls, installedChrome, openSession, submit, view } from './check_chrome.mjs';
 
-const [base, destination] = process.argv.slice(2);
-assert.ok(base && destination, 'node scripts/check_phase2_chrome.mjs BASE OUTPUT');
+const [base, destination, suite] = process.argv.slice(2);
+assert.ok(base && destination, 'node scripts/check_phase2_chrome.mjs BASE OUTPUT [SUITE]');
 const address = new URL(base);
 assert.equal(address.hostname, '127.0.0.1');
 assert.equal(address.origin, base);
 const out = resolve(destination);
 const dir = dirname(out);
-const bytes = await readFile(new URL('../data/phase2_dialogues.jsonl', import.meta.url));
+const bytes = await readFile(suite ? resolve(suite) : new URL('../data/phase2_dialogues.jsonl', import.meta.url));
 const scenarios = bytes.toString('utf8').trim().split(/\r?\n/).map(line => JSON.parse(line));
 const status = await (await fetch(base + '/api/status')).json();
 assert.equal(status.diagnostic_reasoning_version, 'phase2');
@@ -51,7 +51,16 @@ try {
         const saved = await page.evaluate(() => requestJSON('/api/case'));
         const { facts, profile, followup, urgent } = saved;
         assert.deepEqual(entry.meta.facts, facts, 'Trạng thái SSE/JSON và SQLite');
-        assert.deepEqual((await view(page)).messages, scenario.turns.slice(0, index + 1).map(turn => turn.text));
+        assert.deepEqual(entry.results, saved.results, 'Nhận định SSE/JSON và SQLite');
+        assert.deepEqual(entry.meta.pending_question ?? null, followup, 'Pending SSE/JSON và SQLite');
+        const screen = await view(page);
+        assert.deepEqual(screen.messages, scenario.turns.slice(0, index + 1).map(turn => turn.text));
+        assert.deepEqual(screen.results, saved.results.map(result => result.name_vi));
+        const tags = (id) => page.locator('#' + id + '-tags .sym-tag').allTextContents();
+        assert.deepEqual(screen.symptoms, saved.symptoms.map(name => 'Có: ' + name));
+        assert.deepEqual(screen.denied, saved.denied.map(name => 'Không: ' + name));
+        assert.deepEqual(await tags('resolved'), saved.resolved.map(name => 'Đã hết: ' + name));
+        assert.deepEqual(await tags('unknown'), saved.unknown.map(name => 'Chưa rõ: ' + name));
         records.push({ id: scenario.id, turn: index + 1, text: row.text,
           answer: { ...entry.meta, reply: entry.reply, results: entry.results }, saved: { facts, profile, followup, urgent }, ms });
         if (evidence.has(scenario.id) && index === scenario.turns.length - 1) {
