@@ -483,8 +483,13 @@ def fold_text(text: str) -> str:
     return search_key(text)
 
 
-def fold_assertions(text: str) -> str:
+MOTHER_SUBJECT = r"\bmá(?=\s+(?:của )?(?:tôi|toi|tui|mình|minh|em)\b)"
+
+
+def fold_assertions(text: str, *, preserve_kinship=False) -> str:
     text = unicodedata.normalize("NFC", text)
+    if preserve_kinship:
+        text = re.sub(MOTHER_SUBJECT, "ma_kin", text, flags=re.I)
     text = re.sub(r"\b(?:hổng|hok|hem|hông(?!\s+(?:lưng|trái|phải)\b))\b", "không", text, flags=re.I)
     text = re.sub(r"\bđâu có\b", "không có", text, flags=re.I)
     folded = re.sub(r"\bhong (?=co\b|bi\b|mac\b|con\b|ro\b|biet\b|chac\b)", "khong ", fold_text(text))
@@ -496,6 +501,8 @@ OTHER_PERSON = re.compile(
     r"ong noi|ong ngoai|bà noi|bà ngoai|em gai|anh trai) (?:cua )?(?:toi|tui|minh|em)|"
     r"nguoi nha|anh ay|(?:co|cô) ay|ong ay|ba ay|bà ay|benh nhan|bả|ổng|ảnh(?! huong\b))\b"
 )
+DISTANT_HISTORY = r"\b(?:truoc day|truoc kia|hoi (?:truoc|do)|nam ngoai|da tung)\b"
+CURRENT_SHIFT = r"(?<!bao )(?<!toi )(?<!den )(?<!nay )(?<!moi )(?<!\d )\bgio(?=\s+\w)"
 SELF_AT_START = re.compile(
     r"^\s*(?:(?:con|rieng|nhung|ma|roi|cho|chu|hien tai|bay gio|gio|ve phan)\s+)*"
     r"(?:(?:(?:nguc|mui|hong|lung|mat|tai|co|bung|dau) (?:cua )?)?(?:toi|tui|minh|em))\b"
@@ -526,6 +533,9 @@ def split_subject_views(text):
                 r"\s+(?=(?:v[àa]|trong khi)\s+(?:(?:(?:ngực|mũi|họng|lưng|mắt|tai|cổ|bụng|đầu) (?:của )?)?"
                 r"(?:tôi|toi|tui|mình|minh|em)|má|mẹ|me|ba|bà|vợ|vo|chồng|chong|"
                 r"con (?:tôi|toi|tui|mình|minh|em)|anh ấy|anh ay|cô ấy|co ay)\b)")
+    if re.search(DISTANT_HISTORY, fold_text(scoped)):
+        boundary += (r"|\s+(?=(?:bây giờ|bay gio|giờ|gio)\s+"
+                     r"(?:tôi|toi|tui|mình|minh|em)\b)")
     for index, part in enumerate(source.split(re.compile(boundary, re.I))):
         clause = part.text
         if subject := OTHER_PERSON.search(subject_text(clause)):
@@ -692,7 +702,10 @@ def _assertion_views(folded):
                 r"khong(?: con| co| bi)?|chua(?: ro| biet| chac)?|chang|da het|het|da khoi)\b")
     boundaries = r"\b(?:nhung|ma|(?:cho|chu)(?=\s+khong\b)|hien tai|hien|bay gio|sau do|(?<!khong )con)\b"
     for sentence in _factual_views(folded):
-        for segment in sentence.split(r"," + "|" + boundaries):
+        separator = r",|" + boundaries
+        if re.search(DISTANT_HISTORY, sentence.text):
+            separator += "|" + CURRENT_SHIFT
+        for segment in sentence.split(separator):
             inherited = ""
             for view in segment.split(r"\bva\b"):
                 clause = view.text
@@ -755,9 +768,9 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
     # Bộ phận đứng trước trạng thái hết/không đau vẫn cùng phạm vi assertion.
     norm = norm.sub(r"\b(đầu|bụng|lưng|bung|lung) ((?:đã |da |giờ |gio |nay |thì |thi ){0,2}"
                     r"(?:hết|het|không còn|khong con|không|khong|hổng)) (đau|dau|nhức|nhuc)\b", r"\2 \3 \1")
-    # Disambiguate Vietnamese “nó” from the spelling of English negation.
-    # Keep “vã” as a verb and “và” as a coordination boundary after folding accents.
-    folded = search_view(dialect_view(norm.sub(r"\bnó\b", "n0").sub(r"\bvã\b", "va_verb")))
+    # Keep accented words with different roles from collapsing into the same boundary.
+    folded = search_view(dialect_view(norm.sub(r"\bnó\b", "n0").sub(r"\bvã\b", "va_verb")
+                                     .sub(MOTHER_SUBJECT, "ma_kin")))
     folded = folded.sub(SHORT_NEGATION, "khong").sub(r"\b(?:khong chi|chang nhung)\s+", "")
     empty = {"confirmed": [], "denied": [], "resolved": [], "unknown": [], "intensities": {}, "mentions": []}
     if not allow_other_subject and OTHER_PERSON.search(subject_text(norm.text)):
@@ -804,7 +817,7 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
             ("abdominal_pain", r"\bbung(?: (?:cu|van|dang|bi|lai|gio|thi|hoi|moi)){1,3} (?:dau|quan)\b"),
             ("runny_nose", r"\bmui(?: (?:toi|tui|minh|em))? (?:thi|cu|van|dang) chay nuoc\b"),
             ("burning_urination", r"\b(?:di )?tieu (?:vua |thi |la |thay |bi )+(?:buot|rat|dau)\b"),
-            ("dizziness", r"\bchoang khi dung (?:day|len)\b"),
+            ("dizziness", r"\bchoang(?=(?: nhe| mot chut)? (?:khi|luc) dung (?:day|len)\b)"),
         ):
             for match in re.finditer(pattern, clause):
                 candidates.append((*match.span(), code, match[0]))
@@ -914,7 +927,7 @@ def original_text(text, span):
 
 
 def _past_mention(prefix, suffix):
-    history = (r"\b(?:truoc day|truoc kia|hoi (?:truoc|do)|nam ngoai|da tung|tung (?:bi|mac|co|thay)|"
+    history = (DISTANT_HISTORY + r"|\b(?:tung (?:bi|mac|co|thay)|"
                r"hom qua|hom kia|hom truoc|toi qua|bua (?:qua|truoc|kia)|hoi sang|luc truoc)\b")
     continuing = r"\b(?:van|tu (?:bua )?(?:hom (?:qua|kia|truoc)|toi qua|qua|kia|truoc|hoi sang|luc truoc|nam ngoai))\b"
     return bool(re.search(history, prefix + " " + suffix) and not re.search(continuing, prefix + " " + suffix))

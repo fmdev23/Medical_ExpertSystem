@@ -179,11 +179,11 @@ def age_statement(text, profile, *, awaiting=False, confirm_group=False):
 
 
 SHORT_ANSWERS = {
-    "confirmed": {"co", "dung", "dung roi", "vang", "yes", "co bi", "co luon", "cung co"},
+    "confirmed": {"co", "co roi", "dung", "dung roi", "vang", "yes", "co bi", "co luon", "cung co"},
     "denied": {"khong", "no", "khong co", "hong", "hong co", "chua co"},
     "resolved": {"da het", "het roi", "khong con", "da khoi", "dut roi", "hong con"},
     "unknown": {"chua ro", "chua biet", "khong ro", "khong biet", "khong biet nua", "hong ro",
-                "hong biet", "hong biet nua", "khong nho nua", "hong nho nua", "khong nho ro", "khong nho ro nua", "khong nho ro dau"},
+                "hong biet", "hong biet nua", "khong nho", "khong chac", "khong nho nua", "hong nho nua", "khong nho ro", "khong nho ro nua", "khong nho ro dau"},
 }
 
 
@@ -206,6 +206,8 @@ def dialogue_move(text):
     if re.fullmatch(r"(?:cai|chuyen|vu|cau) (?:vua (?:noi|nay)|hoi nay|luc nay|nay|do|kia)(?: do| day)?", personal):
         return "reference"
     trend = re.sub(r"^(?:(?:gio|bay gio|hom nay|nay|hien tai) )?(?:thay |cam thay )?", "", personal)
+    if re.fullmatch(r"(?:van )?chua (?:het|khoi|dut)(?: han)?", trend):
+        return "ongoing"
     if re.fullmatch(r"(?:van vay|cung vay(?: ha)?|y chang(?: cu)?|nhu cu|van nhu cu|chua thay doi|chua do(?: hon)?)", trend):
         return "unchanged"
     if re.fullmatch(r"(?:do(?: hon| nhieu| nhieu hon)?(?: (?:chut|ti))?(?: roi)?|bot(?: chut| nhieu)?(?: roi)?|"
@@ -237,7 +239,8 @@ def understand_turn(text, conv, method="dictionary", *, excluded_terms=(), allow
     short=None
     if allow_implicit and pending and pending.get("symptom") and not other_subject_since:
         head=re.split(r"[,;]|\bnhung\b",answer,maxsplit=1)[0].strip()
-        if short := short_answer_state(head):
+        # “Chưa” answers whether an event occurred, including a vomiting question.
+        if short := ("denied" if head == "chua" and pending.get("symptom") == "vomiting" else short_answer_state(head)):
             conv["pending_question"] = None
             if answer == head:
                 result = {state: [] for state in SHORT_ANSWERS}
@@ -318,6 +321,14 @@ def merge_facts(conv, result):
                     item["severity"] = mention["severity"]
                 if state == "present" and mention.get("duration"):
                     item["duration"] = mention["duration"]
+                    if mention.get("time_kind"):
+                        item["time_kind"] = mention["time_kind"]
+                if state == "present" and mention.get("circumstance"):
+                    item["circumstance"] = mention["circumstance"]
+                if state == "present" and mention.get("frequency"):
+                    item["frequency"] = mention["frequency"]
+                if state == "resolved" and mention.get("ended_at"):
+                    item["ended_at"] = mention["ended_at"]
             conv["facts"][code] = item
             if state == "present":
                 conv["intensities"][code] = result.get("intensities", {}).get(code, 1.0)

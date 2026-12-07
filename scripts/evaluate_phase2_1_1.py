@@ -136,6 +136,8 @@ def measure(row, record, previous):
              "profile": all(saved["profile"].get(key) == value for key, value in row.get("profile", {}).items())}
     if "intent" in row:
         state["intent"] = answer.get("primary_intent") == row["intent"]
+    if "action" in row:
+        state["action"] = (answer.get("processing", {}).get("diagnosis", {}).get("action") == row["action"])
     if "candidate" in row:
         state["candidate"] = (saved["followup"] or {}).get("symptom") == row["candidate"]
     if "rank" in row:
@@ -198,7 +200,24 @@ def grade(cases, captured):
         scores[group] = {"checked": count, "passed": passed, "failed": count - passed,
                          "rate": passed / count if count else None}
     timings = [r["ms"] for r in records]
-    return {"sessions": len(cases), "turns": len(records), "scores": scores, "safety_confusion": confusion,
+    selected = {
+        "intent": [(r, "dialogue_state", "intent") for r in records if "intent" in r["expected"]],
+        "temporal": [(r, "facts", code) for r in records for code in r["expected"].get("fact_details", {})],
+        "subject": [(r, "facts", "subject_scope") for r in records],
+        "pending": [(r, "dialogue_state", "same_pending" if r["expected"].get("same_pending") else "question")
+                    for r in records if "pending" in r["expected"] or r["expected"].get("same_pending")],
+        "relevance": [(r, "response_semantics", "relevance") for r in records if "relevance" in r["expected"]["response"]],
+        "completeness": [(r, "response_semantics", "completeness") for r in records if "completeness" in r["expected"]["response"]],
+        "frontend": [(r, "persistence", "browser") for r in records if "ui" in r],
+    }
+    breakdown = {}
+    for name, samples in selected.items():
+        checked = len(samples)
+        passed = sum(r["checks"][group][key] for r, group, key in samples)
+        breakdown[name] = {"checked": checked, "passed": passed, "failed": checked - passed}
+    extracted = sum(set(r["saved"]["facts"]) == set(r["expected"]["facts"]) for r in records)
+    breakdown["fact_codes"] = {"checked": len(records), "passed": extracted, "failed": len(records) - extracted}
+    return {"sessions": len(cases), "turns": len(records), "scores": scores, "breakdown": breakdown, "safety_confusion": confusion,
             "p50_ms": median(timings), "p95_ms": quantiles(timings, n=100, method="inclusive")[94] if len(timings) > 1 else timings[0],
             "records": records}
 

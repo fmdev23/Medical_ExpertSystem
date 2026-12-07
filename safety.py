@@ -2,7 +2,7 @@
 import re
 import unicodedata
 from conversation import short_answer_state
-from nlp import assertion_clauses, fold_assertions
+from nlp import DISTANT_HISTORY, assertion_clauses, fold_assertions
 from nlp_text import TextView, dialect_view, search_view
 
 
@@ -82,7 +82,8 @@ def assess_safety(text, conv):
     if "blood_in_sputum" in present:
         flags.append("blood_in_sputum")
     # Preserve the accented distinction between fainting (ngất) and congestion (ngạt).
-    folded = fold_assertions(re.sub(r"\bngất\b(?!\s+xỉu)", "ngất xỉu", unicodedata.normalize("NFC", text), flags=re.I))
+    normalized = re.sub(r"\bngất\b(?!\s+xỉu)", "ngất xỉu", unicodedata.normalize("NFC", text), flags=re.I)
+    folded = fold_assertions(normalized, preserve_kinship=True)
     clauses = (part for segment in assertion_clauses(folded) for part in re.split(
         r"\broi\s+(?=(?:toi|tui|minh|em|dot ngot|bat chot|thay|bi|bat dau|dau|nguc|non)\b)", segment))
     for clause in clauses:
@@ -91,6 +92,9 @@ def assess_safety(text, conv):
         if any(asserted(clause, m) and not re.search(r"\bcuoi\s*$", clause[:m.start()])
                for m in SELF_HARM.finditer(clause)):
             flags.append("self_harm_risk")
+        if (re.search(DISTANT_HISTORY, clause)
+                and not re.search(r"\b(?:van|tai phat|moi bi|dang bi|lai bi|tu (?:nam ngoai|hoi (?:do|truoc)))\b", clause)):
+            continue
         # Negation of a symptom differs from 'I do not know why it hurts'.
         symptom=re.search(r"\b(?:dau|nhuc|nhoi)\b",clause)
         negative=bool(symptom and re.search(r"\b(?:khong|khong co|khong bi|het|da het|da khoi)\s*$",clause[:symptom.start()]))

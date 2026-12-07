@@ -44,14 +44,14 @@ from conversation import (
     reported_condition_updates, reported_condition_views, short_answer_state, understand_turn, unresolved_conflicts,
 )
 from chatbot import (FIELDS, INFORMATIONAL_INTENTS, assess_case, chat_intent, compose_reply, contextual_assessment,
-                     dialogue_reply, focus_reply, guidance, next_question, remember, reported_definitions, symptom_times,
+                     dialogue_reply, duration_kind, focus_reply, guidance, next_question, remember, reported_definitions, symptom_times,
                      understand_automatic, update_profile)
 from diagnosis import local_model
 from diagnosis_data import DEMO_LABELS
 from intent_router import emotion_kind, route_turn, side_reply
 from knowledge_base import get_knowledge_status
 from medical_entities import original_annotations, report_entities
-from nlp import extract_symptoms_with_context, fold_text, format_temperature, split_subject_views, symptoms_to_vietnamese
+from nlp import extract_symptoms_with_context, factual_text, fold_text, format_temperature, split_subject_views, symptoms_to_vietnamese
 from safety import assess_safety, emergency_reply, safety_check_is_current, safety_report
 from storage import Store
 
@@ -220,6 +220,7 @@ def chat():
         conv["last_other_report"] = conv["turn_count"]
     definitions = reported_definitions()
     if other_reports and not message:
+        hypothetical = not factual_text(original_message).strip(" .,!?;:")
         delivered = safety_view(conv)
         if conv.get("pending_question"):
             conv["pending_paused"] = "other_report"
@@ -231,11 +232,14 @@ def chat():
             reply = emergency_reply(other_flags, other_person=True)
             conv["last_results"] = []
             conv["processing"] = {"diagnosis": {"provider": "safety_rules"}, "response_provider": "safety_rules"}
+        elif hypothetical:
+            reply = "Bạn đang hỏi một tình huống giả định về người khác. Nếu dấu hiệu thực sự đang xảy ra, hãy cho mình biết để nhận hướng dẫn phù hợp."
         else:
             reply = "Mô tả có nhắc đến người khác. Bạn có thể bắt đầu phiên mới để ghi riêng triệu chứng của người đó."
         remember(conv, original_message, reply)
         save_session(conv)
-        return jsonify(reply=reply, primary_intent="medical_symptom", urgent=delivered["urgent"], safety=delivered,
+        return jsonify(reply=reply, primary_intent="health_information" if hypothetical and not delivered["urgent"] else "medical_symptom",
+                       urgent=delivered["urgent"], safety=delivered,
                        facts=conv["facts"], turn=conv["turn_count"],
                        symptoms=symptoms_to_vietnamese(conv["confirmed_symptoms"]),
                        denied=symptoms_to_vietnamese(conv["denied_symptoms"]),
@@ -340,6 +344,7 @@ def chat():
     clinical = clinical and conversational_intent not in INFORMATIONAL_INTENTS
     conv["profile_updates"] = {}
     onset_context = None
+    previous_facts = conv["facts"].copy()
     if clinical:
         conv["pending_question"] = baseline_case["pending_question"]
         understood["age_update"] = age_update
@@ -349,6 +354,10 @@ def chat():
             understood["unknown"].extend(sorted(conflicts))
         update_profile(conv, message, understood)
         merge_facts(conv, understood)
+        if conversational_intent == "onset_context":
+            onset_context = message.strip(" .!?…")
+            conv["facts"][conv["confirmed_symptoms"][0]]["circumstance"] = onset_context
+            conv["pending_question"] = prior_question
         if not codes and prior_question.get("field") in {"duration", "abdominal_duration"}:
             field = prior_question["field"]
             candidates = (["abdominal_pain"] if field == "abdominal_duration"
@@ -356,6 +365,7 @@ def chat():
             if len(candidates) == 1 and (onset := understood.get("onset_answer")):
                 fact = conv["facts"][candidates[0]]
                 fact["duration"], onset_context = onset
+                fact["time_kind"] = duration_kind(fact["duration"])
                 if onset_context:
                     fact["circumstance"] = onset_context
         if conv["pending_question"] != prior_question or conv["profile_updates"] or codes or changes:
@@ -393,6 +403,8 @@ def chat():
     if guard["urgent"]:
         conv["pending_question"] = None
         reply = emergency_reply(guard["flags"])
+        if conversational_intent == "summary" and not other_flags:
+            reply += "\n\n" + compose_reply(conv, inference, "summary", message)
         if other_flags:
             reply += "\n\n" + emergency_reply(other_flags, other_person=True)
     elif other_flags:
@@ -443,6 +455,13 @@ def chat():
             reply = "Ừ, mình bỏ qua câu đó. Bạn có thể kể tiếp điều thấy quan trọng."
         elif conversational_intent == "age_preference" and not inference.get("priority"):
             reply = "Được, bạn có thể bỏ qua phần tuổi. Mình vẫn có thể ghi nhận dấu hiệu và trao đổi thông tin sức khỏe chung."
+        elif conversational_intent == "onset_context":
+            reply = prior_question["text"]
+            if inference.get("priority"):
+                reply = compose_reply(conv, inference, "care", message)
+        elif conversational_intent == "onset_unknown" and not inference.get("priority"):
+            conv["pending_question"] = None
+            reply = "Không sao, mình để trống thời điểm bắt đầu. Nếu nhớ ra, bạn có thể bổ sung sau."
         elif (age_update and not (present or codes or changes or inference.get("priority"))
               and set(conv["profile_updates"]) <= set(age_update)):
             reply = "Mình đã ghi nhận thông tin về tuổi. Bạn có thể kể điều muốn hỏi về sức khỏe."
@@ -463,12 +482,22 @@ def chat():
             conversational_intent = "clarification"
             reply = focus_reply(conv, inference, conversational_intent, message)
         else:
-            if ((conversational_intent == "symptoms" and (present or suggestions or changes))
+            repeated_onset = (conversational_intent == "symptoms" and bool(codes) and not conv["profile_updates"]
+                              and not changes and all(previous_facts.get(code, {}).get("state") == "present"
+                                  and previous_facts[code].get("duration")
+                                  and {k: v for k, v in previous_facts[code].items() if k != "turn"}
+                                  == {k: v for k, v in conv["facts"][code].items() if k != "turn"} for code in codes)
+                              and any(m.get("duration") for m in understood.get("mentions", ())))
+            if ((conversational_intent == "symptoms" and (present or suggestions or changes) and not repeated_onset)
                 or (conversational_intent == "assessment" and changes)
                 or (inference.get("needs_age") and conversational_intent in {"assessment", "care"})):
                 followup = next_question(conv, inference, suggestions,
                                          requested_assessment=conversational_intent in {"assessment", "care"})
             reply = compose_reply(conv, inference, conversational_intent, message)
+            if repeated_onset and not inference.get("priority"):
+                reply = "Mình đã ghi thời gian bạn vừa nhắc. Bạn có thể kể thêm điều mới thấy khó chịu."
+            elif understood.get("onset_answer") and not inference.get("priority") and not inference["results"]:
+                reply = f"Mình ghi nhận mốc thời gian bạn kể là “{understood['onset_answer'][0]}”."
             if primary == "medical_symptom" and emotion_kind(fold_text(message)):
                 reply = "Mình nghe là chuyện này cũng đang làm bạn lo. " + reply
             if followup:
@@ -534,7 +563,7 @@ def reset():
 def status():
     model = local_model()
     return jsonify(status="running", version="7.0-simple", nlp_version="3.0.3", intent_router_version="phase1.4",
-                   diagnostic_reasoning_version="phase2", hardening_version="2.1.1", session_type="server-side-sqlite",
+                   diagnostic_reasoning_version="phase2", hardening_version="2.1.2", session_type="server-side-sqlite",
                    backend="Sourced assessment + DDXPlus cross-check" if model else "Sourced assessment",
                    clinical_validation="not_established",
                    disease_scope=sorted({code for topic in guidance() for code in topic["diseases"]}),

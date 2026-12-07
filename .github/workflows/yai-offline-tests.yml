@@ -42,6 +42,7 @@ jobs:
           python -B -m scripts.evaluate_phase2_dialogue --output artifacts/ci/phase2.json
           python -B -m scripts.evaluate_phase2_1_1 --suite data/phase2_1_1_development.jsonl --model disabled --enforce --output artifacts/ci/development.json
           python -B -m scripts.evaluate_phase2_1_1 --suite data/phase2_1_1_regression.jsonl --model disabled --enforce --output artifacts/ci/regression.json
+          python -B -m scripts.evaluate_phase2_1_1 --suite data/phase2_1_2_dialogues.jsonl --model disabled --enforce --output artifacts/ci/phase212.json
           python -B -m scripts.check_phase2_1_1_restart --suite data/phase2_1_1_regression.jsonl --output artifacts/ci/sqlite-restart.json
           python -B -m scripts.evaluate_phase2_1 --catalogue --output artifacts/ci/catalogue.json
       - name: Upload test evidence

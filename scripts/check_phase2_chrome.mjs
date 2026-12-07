@@ -26,9 +26,10 @@ const { chromium } = createRequire(import.meta.url)(process.env.YAI_PLAYWRIGHT_P
 const browser = await chromium.launch({ executablePath: installedChrome(), headless: false });
 const records = [];
 const pageErrors = [];
+const consoleErrors = [];
 let blocked = 0;
 let sessionControls;
-const evidence = new Set(['P202', 'P212', 'P225', 'P233']);
+const evidence = new Set(['P202', 'P212', 'P225', 'P233', 'P212-USER']);
 await mkdir(dir, { recursive: true });
 const cdp = await browser.newBrowserCDPSession();
 const { product } = await cdp.send('Browser.getVersion');
@@ -46,7 +47,18 @@ try {
       const page = await context.newPage();
       page.setDefaultTimeout(10000);
       page.on('pageerror', error => pageErrors.push(error.message));
+      page.on('console', message => {
+        if (message.type() === 'error') consoleErrors.push({ id: scenario.id, text: message.text() });
+      });
       assert.equal((await openSession(page, base)).turn, 0);
+      if (scenario.id === 'P212-USER') {
+        const input = page.locator('#userInput');
+        await input.fill('Một dòng');
+        await input.press('Shift+Enter');
+        assert.ok((await input.inputValue()).includes('\n'));
+        assert.equal((await page.evaluate(() => requestJSON('/api/case'))).turn, 0);
+        await input.fill('');
+      }
       for (const [index, row] of scenario.turns.entries()) {
         const start = performance.now();
         const entry = await submit(page, base, row.text, index);
@@ -136,7 +148,16 @@ try {
         assert.equal(afterPause.safety.urgent, true);
         assert.deepEqual(afterPause.results, []);
         await isolated.close();
-        sessionControls = { ...await checkSessionControls(page, base, await view(page), dir),
+        if (scenario.turns.length > 30) {
+          const before = await page.evaluate(() => requestJSON('/api/case'));
+          const reloaded = await openSession(page, base, true);
+          await page.waitForFunction(() => document.querySelectorAll('#messages .user-bubble').length === 30);
+          assert.deepEqual(reloaded, before);
+          assert.deepEqual((await view(page)).messages, scenario.turns.slice(-30).map(turn => turn.text));
+          assert.equal(reloaded.turn, scenario.turns.length);
+        }
+        sessionControls = { ...(scenario.turns.length > 30 ? { restored: true, retained_user_turns: 30 }
+          : await checkSessionControls(page, base, await view(page), dir)),
           tabs_isolated: true, interrupted_request_did_not_modify_case: true, stale_results_hidden_before_done: true };
       }
     } finally {
@@ -147,7 +168,7 @@ try {
   assert.deepEqual(pageErrors, [], 'Lỗi JavaScript không được bắt');
   await writeFile(out, JSON.stringify({ product, headless: false, blocked_external_requests: blocked,
     dataset_sha256: createHash('sha256').update(bytes).digest('hex'), records, session_controls: sessionControls,
-    browser_processes: browserProcesses, page_errors: pageErrors }, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
+    browser_processes: browserProcesses, page_errors: pageErrors, console_errors: consoleErrors }, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
   console.log(product + ' | ' + scenarios.length + ' phiên | ' + records.length + ' lượt đã gửi qua UI');
 } finally {
   await browser.close();

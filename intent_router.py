@@ -1,7 +1,7 @@
 """Offline routing of a turn. Classification never writes to the clinical record."""
 import re
 
-from chatbot import (FIELDS, INFORMATIONAL_INTENTS, MENTAL_CONTEXT_SIGNS, detail_duration, duration_answer,
+from chatbot import (CIRCUMSTANCE, FIELDS, INFORMATIONAL_INTENTS, MENTAL_CONTEXT_SIGNS, detail_duration, duration_answer,
                      mentioned_topics, mental_health_concern)
 from conversation import dialogue_phrase
 from medical_entities import find_entities
@@ -39,17 +39,19 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
             r"(?:thoi )?(?:bo qua|bo|cho qua) (?:cau hoi(?: nay| do)?|cau (?:nay|do))(?: di)?|"
             r"(?:(?:toi|tui|minh|em) )?khong muon tra loi(?: cau (?:nay|do))?(?: dau)?", phrase)):
         return "clarification", "skip_question"
-    resume = re.fullmatch(r"(?:(?:thoi|toi|tui|minh|em) )?(?:quay lai|tro lai|noi tiep) (?:vu |chuyen |cau hoi )?"
+    resume = re.fullmatch(r"(?:(?:thoi|toi|tui|minh|em)[, ]+)?(?:quay lai|tro lai|noi tiep) (?:vu |chuyen |cau hoi )?"
                           r"(?:ve )?([^,;.!?]{1,45})", phrase)
     if resume and (conv["facts"] or pending) and not re.search(r"\b(?:tui|toi|minh|van|dang|moi|lai bi|bi them)\b", resume[1]):
         return "clarification", "resume"
+    if detail == "context_reason" and conv["facts"]:
+        return "health_information", detail
     aside = re.search(r"\b(?:ngoai le|lap trinh|python|viet code|doan code|gia vang|gia co phieu|"
                       r"thoi tiet|da banh|bong da|doi bong|giai toan|xem phim)\b", phrase)
     weather = re.search(r"\b(?:troi|ngoai (?:kia|troi|duong)) (?:co |dang |sap |con |se |van )?"
                         r"(?:mua|nang|nong|lanh|co gio|ram|nhieu may)\b", phrase)
     if (aside or weather) and not (has_physical or changes):
         return "off_topic", "off_topic"
-    if re.search(r"\b(?:bo qua|doi chu de|chuyen chu de|khong muon (?:noi|tra loi))\b", phrase) and not has_physical:
+    if re.search(r"\b(?:bo qua|doi chu de|chuyen chu de|(?:khong|hong) muon (?:noi|ke|tra loi))\b", phrase) and not has_physical:
         return "casual", "pause"
     if not has_physical and not changes:
         if re.fullmatch(r"(?:(?:xin |tam biet |xin tam biet )?chao(?: (?:tam biet|ban|nha|nhe|buoi sang))?"
@@ -61,6 +63,8 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
     if detail in {"thanks", "about"} or re.fullmatch(r"(?:da[, ]+)?cam on(?: ban)?(?: nhieu| lam)?", phrase):
         return "casual", "about" if detail == "about" else "thanks"
     if detail in INFORMATIONAL_INTENTS and detail != "information":
+        return "health_information", detail
+    if detail == "assessment" and not (has_physical or changes):
         return "health_information", detail
     hypothetical = not factual_text(text).strip(" .,!?;:")
     if re.match(r"(?:neu|gia su|vi du|chang han)\b", phrase) and not measured_temperature(factual_text(text)):
@@ -89,6 +93,9 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
     about_time = duration_answer(text)
     if pending.get("field") in {"duration", "abdominal_duration", "headache_episode"} and about_time and not has_physical:
         return "clarification", "symptoms"
+    if (pending.get("field") in {"duration", "abdominal_duration"} and len(conv["confirmed_symptoms"]) == 1
+            and not conv.get("pending_paused") and not has_physical and re.fullmatch(CIRCUMSTANCE, phrase)):
+        return "clarification", "onset_context"
     if pending.get("symptom") and not understood.get("mentions") and codes == {pending["symptom"]}:
         return "clarification", move or "symptoms"
     profile_report = re.search(r"\b(?:toi|tui|minh|em) (?:dang )?(?:(?:khong|chua) )?(?:mang thai|co thai|la nam|la nu)\b", phrase)
@@ -96,12 +103,17 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
         return "medical_symptom", detail if detail in {"assessment", "care"} else "symptoms"
     if detail in {"assessment", "care"}:
         return "health_information", detail
-    if move in {"progress", "unchanged"} and (conv["facts"] or pending or conv.get("focus") == "mental_health"):
+    if (pending.get("field") in {"duration", "abdominal_duration"} and not conv.get("pending_paused")
+            and re.fullmatch(r"(?:toi |tui |em |minh )?(?:khong|hong) (?:nho|chac)(?: ro)?", phrase)):
+        return "clarification", "onset_unknown"
+    if move in {"progress", "unchanged", "ongoing"} and (conv["facts"] or pending or conv.get("focus") == "mental_health"):
         return "clarification", move
     if move == "acknowledgement":
         if phrase in {"u", "uh", "um"}:
             return "unknown", "confirm_reference"
         return "casual", move
+    if not (has_physical or feeling) and re.search(r"\bbuon ngu\b", phrase):
+        return "unknown", "sleepiness_question"
     if conv.get("focus") == "mental_health" and (about_time or re.search(
             r"\b(?:ngu|tran troc|cong viec|gia dinh|ban be|ky thi|chuyen hoc)\b", phrase)):
         return "emotional_support", "mental_health"
@@ -122,6 +134,8 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
 
 def side_reply(conv, text, detail):
     phrase = dialogue_phrase(text)
+    if detail == "sleepiness_question":
+        return "Mình nghe bạn nói đang buồn ngủ. Bạn muốn nghỉ một chút hay kể thêm về giấc ngủ gần đây?"
     if detail == "safety_answer":
         return "Cảm ơn bạn đã nói rõ. Mình vẫn ở đây nghe bạn. Điều gì có thể giúp bạn thấy được nâng đỡ hơn lúc này?"
     if detail == "safety_recheck":
