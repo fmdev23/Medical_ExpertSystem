@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import app as web
+import assertion_model
 from scripts.evaluate_phase2_1 import catalogue_row, evaluate
 from scripts.evaluate_phase2_1_1 import decode_response, response_checks, sqlite_snapshot
 
@@ -96,6 +97,18 @@ class ReleaseCandidateTests(unittest.TestCase):
         self.assertEqual(turn["facts"]["dizziness"]["circumstance"], "Luc dung 5 phut")
         self.assertIn("Luc dung 5 phut", self.client.get("/api/case").json["summary_text"])
         self.assertEqual(turn["facts"].keys(), {"dizziness"})
+
+    def test_recovery_with_postposed_cues_without_assertion_checkpoint(self):
+        with patch.object(assertion_model, "ROOT", self.database.parent):
+            for symptom, active, incomplete, ended in (
+                ("itching", "Da tui ngứa.", "Ngứa da thì đỡ rồi nhưng chưa hết.", "Ngứa da cũng đã hết rồi."),
+                ("cough", "Tui đang ho.", "Ho cũng chưa hết hẳn đâu.", "Ho thì hết hẳn rồi."),
+            ):
+                with self.subTest(symptom=symptom):
+                    self.client.post("/api/reset")
+                    self.assertEqual(self.send(active)[0]["facts"][symptom]["state"], "present")
+                    self.assertEqual(self.send(incomplete)[0]["facts"][symptom]["state"], "present")
+                    self.assertEqual(self.send(ended)[0]["facts"][symptom]["state"], "resolved")
 
 
 class OracleTests(unittest.TestCase):

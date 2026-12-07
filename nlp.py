@@ -658,6 +658,7 @@ _FACTUAL_RETURN = re.compile(r"\b(?:nhung|con|ma) (?=(?:thuc ra|that ra|thuc te|
                              r"(?:toi|tui|minh|em) (?:do lai|vua do|dang))\b)")
 _UNVERIFIED_CAUSE = re.compile(r"\b(?:chac|co le|hinh nhu|doan(?: la)?|nghi(?: la)?) do\b")
 UNFINISHED_RECOVERY = re.compile(r"\b(?:chua|khong|chang)(?: (?:he|da))? (?:het|khoi|dut)(?: han)?\b")
+RECOVERY_AFTER_SYMPTOM = re.compile(r"\s+(?:(?:thi|cung) )?(?:da (?:het|khoi|dut)|(?:het|khoi|dut) (?:han|roi))\b")
 
 
 def _mask_quotes(text, *, already_folded=False):
@@ -847,7 +848,7 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                 state = "unknown"
             elif (re.search(r"\b(?:da het|het|khong con|da khoi)\b", assertion_prefix)
                   or (re.search(r"\bkhong\b", assertion_prefix) and re.match(r"\s+nua\b", suffix))
-                  or re.match(r"\s+(?:da het|het roi|dut roi|khoi roi)\b", suffix)):
+                  or RECOVERY_AFTER_SYMPTOM.match(suffix)):
                 state = "resolved"
             elif (re.search(r"\b(?:khong|chang|chua|no|not|without)\b", uncertainty)
                   or re.fullmatch(r"\s+(?:la|thi) (?:khong|chua) co(?: (?:nghen|nhe|nha|dau))?\s*", suffix)):

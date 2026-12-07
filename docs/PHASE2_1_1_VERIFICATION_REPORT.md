@@ -25,6 +25,7 @@ Luồng chạy của bản ứng viên là trình duyệt → `/api/chat` → t�
 | Hỏi thời tiết, đáp ngắn, quay lại câu hỏi lâm sàng | “Đang mưa hông?” có thể rơi vào trả lời chung. Sau một báo cáo người thân, tiếp tục câu trả lời ngắn cần xác lập lại tham chiếu | Nhận diện nhóm câu thời tiết rõ, kiểm cả khi thời tiết đi cùng tự khai triệu chứng. Tạm dừng ngữ cảnh pending và cho quay lại bằng lời rõ ràng. `D211-WEATHER`, `R211-05`, `R211-24`. |
 | Mốc thời gian và điều kiện hoạt động nằm cùng một câu | “Từ sáng tới giờ, lúc đứng thôi” bị bỏ qua. Câu đã đảo trật tự dễ lấy số phút của hoạt động làm mốc | Đọc hai vế riêng. Lưu mốc và bối cảnh do người dùng kể nếu có đúng một triệu chứng ứng với câu hỏi. Giữ bối cảnh trong tóm tắt. `D211-WEATHER` và unit với câu không dấu có số phút. |
 | Viết không dấu, “mũi bị nghẹt”, câu hỏi nguyên nhân và lời kể hồi trước | Thiếu nhận diện khi bộ phận đứng đầu câu. Dạng gõ “hong … nut” thiếu gợi ý, “hồi đó” có thể thành hiện tại và câu hỏi nguyên nhân có thể thành tự khai | Giữ nguyên trạng thái của nghẹt mũi khi đảo trật tự, thêm gợi ý xác nhận họng dựa vào ngữ cảnh nuốt, tách ngôn ngữ hồi tưởng và câu hỏi nguyên nhân. Unit đối chứng báo khó thở/ho ra máu thực tế vẫn đi qua Safety. |
+| Triệu chứng đứng trước cụm “cũng đã hết” khi không có checkpoint assertion | Lần CI đầu giữ ngứa là hiện tại ở `R211-24/20`. Bốn lượt sau tiếp tục đọc facts cũ. Đạt 37/42 về facts và 41/42 về phản hồi trên bộ hồi quy | Parser tự nhận diện trạng thái đã hết trong cấu trúc hậu vị. Thử đối chứng “chưa hết” trên ngứa và ho, với cả hai checkpoint local không tham gia vào phép kiểm hội thoại. Hồi quy local đạt 42/42 ở sáu nhóm trong chế độ này. |
 | Chấm một câu generic mới | `new_reply` cho điểm chỉ vì đổi văn bản. Catalogue cũ cho nhóm “người khác” đạt cả khi extractor bỏ sót người khác | Chấm nội dung riêng với tiêu chí dương tính và điều kiện cấm nếu có. Kiểm cả bốn trường trạng thái, `mentions`, `all_mentions`, span và chủ thể. Unit có dữ liệu cố ý sai để xác nhận bộ chấm từ chối. |
 
 Trường `urgent` của lượt chat tiếp tục biểu thị cảnh báo của lượt. `/api/case.urgent` giữ nghĩa cảnh báo đã giữ cho bản thân. Nhóm `safety.self_flags` và `safety.other_person_flags` rõ phạm vi, còn `safety.flags` giữ hợp để tương thích. Cờ người khác gắn với báo cáo vừa nhận và lịch sử tin nhắn. Cờ bản thân tiếp tục được giữ theo chính sách của phiên. Biên bản nạp lại cho thấy sidebar vẫn giữ ho và nghẹt mũi tự thân, với cảnh báo riêng cho người được kể.
@@ -39,7 +40,7 @@ Trường `urgent` của lượt chat tiếp tục biểu thị cảnh báo củ
 
 Mỗi lượt mới có ID phiên, mục tiêu, facts đầy đủ tại lượt đó, phạm vi chủ thể, cờ theo từng người, lý do và tiêu chí văn bản. Những lượt phù hợp còn chấm intent, pending, tuổi, danh sách câu đã hỏi, thời điểm hoặc thứ hạng. Bộ chấm có sáu nhóm độc lập. Phần nội dung dùng khái niệm bắt buộc theo nhóm từ tương đương và điều kiện loại trừ, so với ngữ cảnh. Phần lưu trữ so trực tiếp SQLite với `Store.load`, `/api/case` và dữ liệu trả về. Chrome kiểm thêm nội dung hiển thị, bốn loại thẻ, cảnh báo và trạng thái loading. Các tiêu chí từ vựng vẫn có thể bỏ qua lỗi diễn đạt ngoài những điều đã gắn nhãn. [Bộ chấm](../scripts/evaluate_phase2_1_1.py)
 
-Kiểm trùng sau khi chuẩn hóa cho thấy tập giữ riêng không trùng câu chính xác với hai tập mới và bốn tập hội thoại lịch sử đã kiểm, không trùng group với hai tập mới. Dữ liệu mới do Codex soạn và chưa có người gắn nhãn độc lập, dùng làm kiểm tra kỹ thuật. Tập 2.1 cũ đã được xem để tìm các lớp lỗi nên chỉ dùng làm hồi quy. SHA-256 tập giữ riêng mới là `12f37c0223df0ec1d771a3d9b736446fb2da24ebb8ec24c34f6c5c78fefd0a92`. Lần mở đầu được giữ nguyên; bản ứng viên này không dùng ba câu trượt để chỉnh mã. [Nguồn gốc, quy mô và hash](../data/phase2_1_1_manifest.json)
+Kiểm trùng sau khi chuẩn hóa cho thấy tập giữ riêng không trùng câu chính xác với hai tập mới và bốn tập hội thoại lịch sử đã kiểm, không trùng group với hai tập mới. Dữ liệu mới do Codex soạn và chưa có người gắn nhãn độc lập, dùng làm kiểm tra kỹ thuật. Tập 2.1 cũ đã được xem để tìm các lớp lỗi nên chỉ dùng làm hồi quy. SHA-256 tập giữ riêng mới là `12f37c0223df0ec1d771a3d9b736446fb2da24ebb8ec24c34f6c5c78fefd0a92`. Kết quả lần mở đầu được giữ nguyên. Bản sửa luồng dự phòng xuất phát từ regression trên CI. Chạy lại tập giữ riêng sau bản sửa cho cùng kết quả. [Nguồn gốc, quy mô và hash](../data/phase2_1_1_manifest.json)
 
 ## 5. Hội thoại, Safety và lưu phiên
 
@@ -52,7 +53,7 @@ Kiểm trùng sau khi chuẩn hóa cho thấy tập giữ riêng không trùng c
 | Safety | 15/15 → 15/15 | 42/42 → 42/42 | 18 / 0 |
 | Lưu trữ | 11/15 → 15/15 | 41/42 → 42/42 | 18 / 0 |
 
-Mẫu số của mỗi cột lần lượt là 15, 42 và 18. Tỷ lệ nội dung holdout là 83,33% và năm nhóm còn lại đạt 100% trong tập kỹ thuật này. Các lỗi lưu trữ của baseline ở bảng gồm trường hợp báo cho người thân có cảnh báo trong lượt nhưng `/api/case` chưa lưu được phạm vi cảnh báo để phục hồi. Đây là điểm của schema và quan sát, không phải bằng chứng mất facts trong SQLite.
+Mẫu số của mỗi cột lần lượt là 15, 42 và 18. Tỷ lệ nội dung holdout là 83,33% và năm nhóm còn lại đạt 100% trong tập kỹ thuật này. Các lỗi lưu trữ của baseline ở bảng phát sinh khi một lượt cảnh báo cho người thân nhưng `/api/case` thiếu dữ liệu phạm vi cảnh báo để phục hồi. Facts tự thân được lưu ở những lượt đó.
 
 | Tập | Bản thân TP/TN/FP/FN | Người khác TP/TN/FP/FN | Cảnh báo gộp TP/TN/FP/FN |
 |---|---:|---:|---:|
@@ -81,7 +82,7 @@ Có 62 mã nhân với bảy lớp và ba cách diễn đạt có dấu, không 
 
 | Kiểm thử lịch sử | Baseline | Bản ứng viên |
 |---|---:|---:|
-| Unit/API | 84/84 | 92/92 |
+| Unit/API | 84/84 | 93/93 |
 | Phase 1 | 96/96 | 96/96 |
 | Phase 2 qua Flask và Chrome | 133/133 | 133/133 |
 | Challenge 2.1, tiêu chí tổng hợp | 28/28 | 28/28 |
@@ -92,11 +93,11 @@ Có 62 mã nhân với bảy lớp và ba cách diễn đạt có dấu, không 
 | NLP v3 phát triển và bộ khóa gốc | 45/45 và 40/41 | 45/45 và 41/41 |
 | Ba bộ khóa bản vá NLP v3 | 16/16, 14/14, 14/14 | 16/16, 14/14, 14/14 |
 
-Báo cáo cũ ghi 3/26 lượt được kiểm nội dung ở tập giữ riêng 2.1. Trong đó hai lượt có tiêu chí văn bản, một lượt chỉ cần `new_reply`. Chạy lại trên bản ứng viên cho điểm tổng hợp 26/26 và báo riêng 2/2 nội dung, 1/1 có câu trả lời khác. Bộ khóa NLP v3 gốc tăng một lượt nhờ gợi ý hỏi lại dấu hiệu họng ở câu không dấu mà vẫn để facts rỗng. Bản vá NLP v3.0.3 đạt thêm 14/14 khi gửi qua Chrome trên Flask đang chạy. [Báo cáo Phase 2.1](PHASE2_1_HARDENING_REPORT.md)
+Báo cáo cũ ghi 3/26 lượt được kiểm nội dung ở tập giữ riêng 2.1. Trong đó hai lượt có tiêu chí văn bản, một lượt chỉ cần `new_reply`. Chạy lại trên bản ứng viên cho điểm tổng hợp 26/26 và báo riêng 2/2 nội dung, 1/1 có câu trả lời khác. Bộ khóa NLP v3 gốc tăng một lượt nhờ gợi ý hỏi lại dấu hiệu họng ở câu không dấu mà vẫn để facts rỗng. Bản vá NLP v3.0.3 đạt thêm 14/14 khi gửi qua Chrome trên Flask đang chạy. Kiểm từng ID xác nhận hồi quy nguyên văn còn đúng 171 lượt trượt như trước. Đây là tập có kỳ vọng nhận định người trưởng thành ở các lượt chưa khai tuổi. [Báo cáo Phase 2.1](PHASE2_1_HARDENING_REPORT.md)
 
-Chrome trên bản ứng viên đạt 4.832/4.832 ca nguồn qua HTTP/UI, với 4.833 tin nhắn, và 138/138 kịch bản. Phép chấm lại chuỗi lịch sử có lượt khai tuổi đạt 329/329 trên chính bản ghi Chrome. Có 110 lượt hiển thị đối chiếu DDXPlus. Các số đối chiếu hàng nguồn đều bằng biên bản Chrome Phase 2.1 đã lưu. Dữ liệu nguồn này phục vụ kiểm tra phép chiếu facts trong phạm vi ứng dụng. Điểm nội dung của hội thoại giả lập được báo riêng. Log nằm tại `artifacts/phase2.1.1-verification/rc1/source.log`.
+Chrome trên bản cuối đạt 4.832/4.832 ca nguồn qua HTTP/UI, với 4.833 tin nhắn, và 138/138 kịch bản. Phép chấm lại chuỗi lịch sử có lượt khai tuổi đạt 329/329 trên chính bản ghi Chrome. Có 110 lượt hiển thị đối chiếu DDXPlus. So từng lượt với biên bản Phase 2.1 xác nhận 1.215 lượt cảnh báo đều được giữ. Facts, pending và kết quả đối chiếu cũng khớp từng lượt. Dữ liệu nguồn này phục vụ kiểm tra phép chiếu facts trong phạm vi ứng dụng. Điểm nội dung của hội thoại giả lập được báo riêng. Log và kết quả so từng lượt nằm tại `artifacts/phase2.1.1-verification/rc2/source.log` và `artifacts/phase2.1.1-verification/rc2/compatibility-check.json`.
 
-Phase 2 qua Flask test client với model local đã nạp ghi p50/p95 là 21,54/36,74 ms trên baseline và 20,32/34,13 ms trên bản ứng viên. Chrome trên bản ứng viên ghi 302,08/638,26 ms cho cùng 133 lượt, gồm cập nhật giao diện. Các batch thực thi trên máy đang có phép thử khác chạy song song. Đây là thời gian quan sát trong lượt chạy ấy.
+Phase 2 qua Flask test client với model local đã nạp ghi p50/p95 là 21,54/36,74 ms trên baseline và 18,26/29,24 ms trên bản ứng viên đã sửa luồng dự phòng. Chrome trên bản đó ghi 209,72/404,90 ms cho cùng 133 lượt, gồm cập nhật giao diện. Các batch thực thi trên máy đang có phép thử khác chạy song song. Đây là thời gian quan sát trong lượt chạy ấy.
 
 ## 7. Tái lập, file và điều kiện phát hành
 
@@ -123,6 +124,6 @@ node scripts/check_phase2_chrome.mjs http://127.0.0.1:10064 "$out/chrome/observa
 .\.venv\Scripts\python.exe -B -m scripts.evaluate_phase2_1_1 --suite data/phase2_1_1_regression.jsonl --chrome-report "$out/chrome/observations.json" --enforce --output "$out/chrome/scores.json"
 ~~~
 
-Các file runtime thay đổi gồm `app.py`, `chatbot.py`, `intent_router.py`, `nlp.py`, `safety.py` và `static/app.js`. Công cụ gồm hai runner Chrome, hai bộ chấm Phase 2.1/2.1.1, script kiểm tra Flask khởi động lại, unit test mới, ba fixture, manifest và workflow. `.gitattributes` cố định LF cho ba fixture mới để cùng một SHA-256 có thể dùng trên Windows và Linux. Bằng chứng chi tiết lưu local tại `artifacts/phase2.1.1-verification/`, trong `7093f4c-before` và `rc1`. Thư mục này có biên bản freeze, log kiểm tra và ảnh do test tạo. CI upload bằng chứng backend của mỗi lần chạy. Trạng thái GitHub Actions và mã commit xem theo lần chạy tại link ở mục 2.
+Các file runtime thay đổi gồm `app.py`, `chatbot.py`, `intent_router.py`, `nlp.py`, `safety.py` và `static/app.js`. Công cụ gồm hai runner Chrome, hai bộ chấm Phase 2.1/2.1.1, script kiểm tra Flask khởi động lại, unit test mới, ba fixture, manifest và workflow. `.gitattributes` cố định LF cho ba fixture mới để cùng một SHA-256 có thể dùng trên Windows và Linux. Bằng chứng chi tiết lưu local tại `artifacts/phase2.1.1-verification/`, gồm `7093f4c-before`, `rc1` và `rc2`. CI upload bằng chứng backend của mỗi lần chạy. [CI lần đầu phát hiện luồng dự phòng](https://github.com/fmdev23/Medical_ExpertSystem/actions/runs/47774482727) · [Lịch sử CI](https://github.com/fmdev23/Medical_ExpertSystem/actions/workflows/yai-offline-tests.yml)
 
 Hạn chế còn lại tập trung ở việc hiểu yêu cầu gián tiếp và bằng chứng cho ngôn ngữ tự nhiên. Đặc biệt, giữ các trường hợp giả định, tuổi và chủ thể trong bộ kiểm sau này. Với Phase 3, cần nhãn độc lập và thêm một tập hội thoại mới để đánh giá ba lớp lỗi, đồng thời giữ backend chịu trách nhiệm facts, phạm vi chủ thể và Safety.
