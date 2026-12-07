@@ -1,7 +1,7 @@
 """Offline routing of a turn. Classification never writes to the clinical record."""
 import re
 
-from chatbot import (FIELDS, INFORMATIONAL_INTENTS, MENTAL_CONTEXT_SIGNS, detail_duration,
+from chatbot import (FIELDS, INFORMATIONAL_INTENTS, MENTAL_CONTEXT_SIGNS, detail_duration, duration_answer,
                      mentioned_topics, mental_health_concern)
 from conversation import dialogue_phrase
 from medical_entities import find_entities
@@ -24,16 +24,6 @@ def emotion_kind(phrase):
     return None
 
 
-def duration_answer(text, phrase):
-    """A short duration can answer a question. A timestamp in a story is just context."""
-    if not (duration := detail_duration(text)):
-        return False
-    time = re.sub(r"\s*[-–]\s*", " ", dialogue_phrase(duration))
-    answer = re.sub(r"\s*[-–]\s*", " ", phrase)
-    return bool(re.fullmatch(r"(?:moi |chac |khoang |chung |duoc |da |ke tu |tu )?"
-                             + re.escape(time) + r"(?: roi| lan| nay| do| toi gio| den gio| toi bay gio)?", answer))
-
-
 def route_turn(text, conv, understood, detail, move, changes, *, general_question=False):
     phrase = dialogue_phrase(text)
     pending = conv.get("pending_question") or {}
@@ -49,13 +39,15 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
             r"(?:thoi )?(?:bo qua|bo|cho qua) (?:cau hoi(?: nay| do)?|cau (?:nay|do))(?: di)?|"
             r"(?:(?:toi|tui|minh|em) )?khong muon tra loi(?: cau (?:nay|do))?(?: dau)?", phrase)):
         return "clarification", "skip_question"
-    resume = re.fullmatch(r"(?:(?:thoi|minh) )?(?:quay lai|tro lai|noi tiep) (?:vu |chuyen |cau hoi )?"
+    resume = re.fullmatch(r"(?:(?:thoi|toi|tui|minh|em) )?(?:quay lai|tro lai|noi tiep) (?:vu |chuyen |cau hoi )?"
                           r"(?:ve )?([^,;.!?]{1,45})", phrase)
     if resume and (conv["facts"] or pending) and not re.search(r"\b(?:tui|toi|minh|van|dang|moi|lai bi|bi them)\b", resume[1]):
         return "clarification", "resume"
     aside = re.search(r"\b(?:ngoai le|lap trinh|python|viet code|doan code|gia vang|gia co phieu|"
-                      r"thoi tiet|troi (?:co )?mua|da banh|bong da|doi bong|giai toan|xem phim)\b", phrase)
-    if aside and not has_physical:
+                      r"thoi tiet|da banh|bong da|doi bong|giai toan|xem phim)\b", phrase)
+    weather = re.search(r"\b(?:troi|ngoai (?:kia|troi|duong)) (?:co |dang |sap |con |se |van )?"
+                        r"(?:mua|nang|nong|lanh|co gio|ram|nhieu may)\b", phrase)
+    if (aside or weather) and not (has_physical or changes):
         return "off_topic", "off_topic"
     if re.search(r"\b(?:bo qua|doi chu de|chuyen chu de|khong muon (?:noi|tra loi))\b", phrase) and not has_physical:
         return "casual", "pause"
@@ -94,7 +86,7 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
     if not has_physical and re.search(r"\bmet\b", phrase) and not re.search(r"\b(?:met moi|hut hoi|van dong|leo cau thang|di bo)\b", phrase):
         return "unknown", "fatigue_question"
     # Match the kind of pending question before accepting a fragment.
-    about_time = duration_answer(text, phrase)
+    about_time = duration_answer(text)
     if pending.get("field") in {"duration", "abdominal_duration", "headache_episode"} and about_time and not has_physical:
         return "clarification", "symptoms"
     if pending.get("symptom") and not understood.get("mentions") and codes == {pending["symptom"]}:

@@ -41,8 +41,7 @@ def evaluate(rows, observations):
             semantic["nội dung:" + "/".join(alternatives)] = any(fold_text(value) in reply for value in alternatives)
         for phrase in expected.get("forbid", []):
             semantic["tránh khẳng định:" + phrase] = fold_text(phrase) not in reply
-        if expected.get("new_reply"):
-            semantic["tránh lặp nguyên lượt"] = reply != previous_reply
+        novelty = reply != previous_reply if expected.get("new_reply") else None
         found["facts_api_sqlite"] = answer.get("facts") == saved["facts"]
         for entity in answer.get("language_entities", []):
             if (span := entity.get("span")) and entity.get("evidence"):
@@ -51,37 +50,88 @@ def evaluate(rows, observations):
         if "urgent" in expected:
             confirmed = bool(answer.get("urgent"))
             matrix[("t" if confirmed == expected["urgent"] else "f") + ("p" if confirmed else "n")] += 1
-        records.append({**record, "structure": found, "response": semantic,
-                        "passed": all(found.values()) and all(semantic.values())})
+        records.append({**record, "structure": found, "response": semantic, "different_from_previous": novelty,
+                        "passed": all(found.values()) and all(semantic.values()) and novelty is not False})
         previous, previous_reply = saved, reply
     delays = [r["ms"] for r in records]
     return {"sessions": len(rows), "turns": len(records), "passed": sum(r["passed"] for r in records),
             "structure_passed": sum(all(r["structure"].values()) for r in records),
             "response_checked": sum(bool(r["response"]) for r in records),
             "response_passed": sum(bool(r["response"]) and all(r["response"].values()) for r in records),
+            "novelty_checked": sum(r["different_from_previous"] is not None for r in records),
+            "novelty_passed": sum(r["different_from_previous"] is True for r in records),
             "safety": dict(matrix), "p50_ms": median(delays), "p95_ms": quantiles(delays, n=100, method="inclusive")[94],
             "records": records}
 
 
-def catalogue():
-    from nlp import SYMPTOM_DISPLAY, extract_symptoms_with_context, get_all_symptom_codes, split_subject_views
+CATALOGUE_FIELDS = {"present": "confirmed", "absent": "denied", "resolved": "resolved", "unknown": "unknown"}
 
-    result = {}
+
+def catalogue_row(text, code, label):
+    from nlp import extract_symptoms_with_context, split_subject_views
+
+    self_view, other_views = split_subject_views(text)
+    subject = "other" if label == "other" else "self"
+    temporal = "past" if label == "past" else "current"
+    state = {"past": "unknown", "other": "present"}.get(label, label)
+    expected = set() if label == "hypothetical" else {(subject, code, state, temporal)}
+    derived = {("other" if label == "other" else "self", "fever", "present", "current")} if (
+        code == "high_fever" and state == "present") else set()
+    if code == "blood_in_sputum" and label in {"present", "other", "past"}:
+        expected.add((subject, "cough", state, temporal))
+    states, mentions, literal = set(), set(), set()
+    valid_spans = True
+    for owner, views in (("self", [self_view]), ("other", other_views)):
+        for view in views:
+            out = extract_symptoms_with_context(view.text, allow_other_subject=owner == "other")
+            states.update((owner, item, name) for name, collection in CATALOGUE_FIELDS.items()
+                          for item in out.get(collection, ()))
+            for field, bucket in (("mentions", mentions), ("all_mentions", literal)):
+                for mention in out.get(field, ()):
+                    bucket.add((mention["experiencer"], mention["code"], mention["state"], mention["temporal"]))
+                    span = mention.get("span")
+                    valid_spans &= bool(span and 0 <= span[0] < span[1] <= len(view.text)
+                                        and view.text[slice(*span)] == mention["evidence"])
+    expected_states = {item[:3] for item in expected | derived}
+    actual_classes = sorted({f"{owner}:{value}:{when}" for owner, item, value, when in mentions if item == code})
+    return {"text": text, "classification": "+".join(actual_classes) or "none",
+            "missing_states": sorted(expected_states - states), "unexpected_states": sorted(states - expected_states),
+            "canonical_mentions": mentions == expected | derived, "literal_mentions": literal == expected,
+            "mentions": sorted(mentions), "all_mentions": sorted(literal), "spans": valid_spans,
+            "subject_boundary": len(other_views) == (label == "other"),
+            "passed": states == expected_states and mentions == expected | derived and literal == expected
+                      and valid_spans and len(other_views) == (label == "other")}
+
+
+def catalogue():
+    from nlp import SYMPTOM_DISPLAY, fold_text, get_all_symptom_codes
+
+    matrix, counts, confusion = {}, {}, {}
     for code in get_all_symptom_codes():
         name = SYMPTOM_DISPLAY.get(code, code).split(" / ")[0].lower()
-        controls = {"present": f"Tôi bị {name}.", "absent": f"Tôi không bị {name}.",
-                    "past": f"Hồi trước tôi bị {name}.", "hypothetical": f"Nếu bị {name} thì sao?",
-                    "other": f"Mẹ tôi bị {name}."}
-        measured = {}
-        for label, text in controls.items():
-            self_text, _ = split_subject_views(text)
-            out = extract_symptoms_with_context(self_text.text)
-            measured[label] = {"text": text, "present": code in out["confirmed"], "absent": code in out["denied"],
-                               "past": any(m["code"] == code and m["temporal"] == "past" for m in out["mentions"])}
-        result[code] = measured
-    return {"codes": len(result), "matrix": result, "passed": {
-        label: sum(row[label][label] if label in {"present", "absent", "past"} else not row[label]["present"]
-                   for row in result.values()) for label in ("present", "absent", "past", "hypothetical", "other")}}
+        plain = {"present": f"Tôi bị {name}.", "absent": f"Tôi không bị {name}.",
+                 "past": f"Hồi trước tôi bị {name}.", "resolved": f"Tôi đã hết {name}.",
+                 "unknown": f"Tôi chưa chắc có {name}.", "hypothetical": f"Nếu bị {name} thì sao?",
+                 "other": f"Mẹ tôi bị {name}."}
+        southern = {"present": f"Tui đang bị {name} nghen.", "absent": f"Tui hổng bị {name}.",
+                    "past": f"Hồi đó tui bị {name}.", "resolved": f"Tui hết {name} rồi nghen.",
+                    "unknown": f"Tui hổng rõ có {name} hông.", "hypothetical": f"Giả sử mai tui bị {name} thì tính sao?",
+                    "other": f"Má tui đang bị {name}."}
+        matrix[code] = {}
+        for variant, phrases in (("accented", plain), ("unaccented", {k: fold_text(v) for k, v in plain.items()}),
+                                 ("southern", southern)):
+            for label, text in phrases.items():
+                row = catalogue_row(text, code, label)
+                matrix[code][variant + ":" + label] = row
+                expected = {"other": "other:present:current", "past": "self:unknown:past",
+                            "hypothetical": "none"}.get(label, f"self:{label}:current")
+                confusion.setdefault(expected, Counter())[row["classification"]] += 1
+                counts.setdefault(label, Counter()).update(total=1, passed=int(row["passed"]),
+                   fp=len(row["unexpected_states"]), fn=len(row["missing_states"]))
+    return {"codes": len(matrix), "cases": sum(x["total"] for x in counts.values()), "matrix": matrix,
+            "per_label": {label: {**count, "failed": count["total"] - count["passed"],
+                                 "rate": count["passed"] / count["total"]} for label, count in counts.items()},
+            "confusion": confusion}
 
 
 def baseline(ref):

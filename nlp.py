@@ -522,16 +522,17 @@ def split_subject_views(text):
     active = own
     source = TextView(scoped, tuple((i, i + 1) for i in range(len(text))))
     boundary = (r"(?<=[.!?;])\s+|(?<=,)(?!\d)\s*|"
-                r"\s+(?=(?:còn|riêng|nhưng|mà|chớ)\s+)|"
-                r"\s+(?=và\s+(?:(?:(?:ngực|mũi|họng|lưng|mắt|tai|cổ|bụng|đầu) (?:của )?)?"
-                r"(?:tôi|tui|mình|em)|má|mẹ|ba|bà|vợ|chồng|anh ấy|cô ấy)\b)")
+                r"\s+(?=(?:còn|riêng|ri[eê]ng|nh[uư]ng|mà|chớ|con rieng)\s+)|"
+                r"\s+(?=(?:v[àa]|trong khi)\s+(?:(?:(?:ngực|mũi|họng|lưng|mắt|tai|cổ|bụng|đầu) (?:của )?)?"
+                r"(?:tôi|toi|tui|mình|minh|em)|má|mẹ|me|ba|bà|vợ|vo|chồng|chong|"
+                r"con (?:tôi|toi|tui|mình|minh|em)|anh ấy|anh ay|cô ấy|co ay)\b)")
     for index, part in enumerate(source.split(re.compile(boundary, re.I))):
         clause = part.text
         if subject := OTHER_PERSON.search(subject_text(clause)):
             person = subject[0]
             key = (person, index) if person in {"nguoi nha", "benh nhan"} else person
             active = others.setdefault(key, [])
-        elif SELF_AT_START.match(re.sub(r"^\s*va\s+", "", fold_text(clause))):
+        elif SELF_AT_START.match(re.sub(r"^\s*(?:va|trong khi)\s+", "", fold_text(clause))):
             active = own
         if clause.strip():
             start, finish = part.span(0, len(clause))
@@ -618,6 +619,12 @@ def symptom_language_candidates(text, known=()):
             if code not in excluded:
                 scores[code] += 1 / len(codes)
                 evidence.setdefault(code, original)
+    # Accentless “hong” is ambiguous by itself. Use a swallowing cue only to ask
+    # about the throat, including omission of a vowel when typing “nuot”.
+    if "hong" in original_words and "sore_throat" not in excluded and re.search(
+            r"\bhong (?:rat|com)(?: [^,;.!?]{0,25})? (?:khi|luc|moi lan) (?:nuot|nut)\b", fold_text(text)):
+        scores["sore_throat"] += 1
+        evidence.setdefault("sore_throat", original_words["hong"])
     minimum = max(0.25, max(scores.values(), default=0) * 0.6)
     ranked = sorted(scores.items(), key=lambda pair: (-pair[1], pair[0]))
     return {code: evidence[code] for code, score in ranked[:8] if score >= minimum}
@@ -732,6 +739,9 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
     norm = original.sub(r"\s+", " ").sub(r"([,;.!?])", r" \1 ")
     # Keep the body part and sign adjacent in ordinary possessive phrases.
     norm = norm.sub(r"\b(mũi|họng|lưng|mắt|tai|cổ) (?:tôi|tui|mình) (?:bị )?(?=chảy nước\b|đau\b|đỏ\b|rát\b)", r"\1 ")
+    norm = norm.sub(r"\b(mũi|mui) (?:(?:của |cua )?(?:tôi|toi|tui|mình|minh|em) )?"
+                    r"((?:(?:bị|bi|đang|dang|vẫn|van|hết|het|hổng|không|khong|không còn|khong con) ){0,3})"
+                    r"(nghẹt|nghet|tắc|tac)\b", r"\2\3 \1")
     owner = r"(?:(?:má|mẹ|ba|bố|vợ|chồng|anh|chị|con|bà|ông) )?(?:tôi|tui|mình|em|toi|minh)"
     chest = r"\b(ngực|nguc) (?:của )?" + owner
     norm = norm.sub(chest + r" ((?:không|hổng|hông|chưa|chẳng|khong|ko|k)(?: hề)?) (?:bị )?"
@@ -866,9 +876,17 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                        "temporal": "past" if past else "current",
                        "severity": "high" if intensity > 1 else "low" if intensity < 1 else "unspecified"}
             all_mentions.append(mention)
-            previous = by_code.get(code)
-            if not (previous and previous["temporal"] == "current" and past and state == "unknown"):
-                by_code[code] = mention
+    # A denied or ended specific sign does not assert that its generic sign is absent or ended.
+    specific_spans = [m["span"] for m in all_mentions if m["code"] == "blood_in_sputum" and m["span"]
+                      and m["state"] != "present" and m["temporal"] == "current"]
+    all_mentions = [m for m in all_mentions if not (m["code"] == "cough" and m["span"] and any(
+        start <= m["span"][0] and m["span"][1] <= stop for start, stop in specific_spans))]
+    for mention in all_mentions:
+        code = mention["code"]
+        previous = by_code.get(code)
+        if not (previous and previous["temporal"] == "current" and mention["temporal"] == "past"
+                and mention["state"] == "unknown"):
+            by_code[code] = mention
     if len(by_code) == 1 and re.search(r"\b(?:nhung|con) (?:hom )?nay (?:da )?(?:het|khoi)(?: roi)?\s*[.!?]?\s*$", folded.text):
         mention = next(iter(by_code.values()))
         if mention["temporal"] == "past" and mention["state"] in {"present", "unknown"}:
@@ -895,7 +913,7 @@ def original_text(text, span):
 
 
 def _past_mention(prefix, suffix):
-    history = (r"\b(?:truoc day|truoc kia|hoi truoc|nam ngoai|da tung|tung (?:bi|mac|co|thay)|"
+    history = (r"\b(?:truoc day|truoc kia|hoi (?:truoc|do)|nam ngoai|da tung|tung (?:bi|mac|co|thay)|"
                r"hom qua|hom kia|hom truoc|toi qua|bua (?:qua|truoc|kia)|hoi sang|luc truoc)\b")
     continuing = r"\b(?:van|tu (?:bua )?(?:hom (?:qua|kia|truoc)|toi qua|qua|kia|truoc|hoi sang|luc truoc|nam ngoai))\b"
     return bool(re.search(history, prefix + " " + suffix) and not re.search(continuing, prefix + " " + suffix))

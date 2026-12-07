@@ -23,8 +23,8 @@ SIGNS = {
     "bleeding_or_fainting_sign": r"non (?:ra )?mau|phan den|ngat xiu",
 }
 SIGN_MENTION = re.compile(r"\b(?:" + "|".join(SIGNS.values()) + r")\b")
-INFORMATION_CUE = re.compile(r"\b(?:la gi|co nguy hiem khong|trieu chung cua|hoi ve|co lay khong)\b")
-SELF_REPORT = re.compile(r"\b(?:toi|tui|minh|em) (?:hien |gio )?(?:dang|vua|bi|thay|dau|kho tho)\b|"
+INFORMATION_CUE = re.compile(r"\b(?:la gi|co nguy hiem khong|trieu chung cua|hoi ve|co lay khong|co phai (?:do|vi))\b")
+SELF_REPORT = re.compile(r"\b(?:toi|tui|minh|em) (?:hien |gio )?(?:dang|vua|bi|thay|dau|kho tho|ho)\b|"
                          r"\b(?:dau|nguc|mui|moi|luoi|mieng) (?:toi|tui|minh|em)\b")
 RETURN_TO_REPORT = re.compile(
     r"\b(?:vi|do|nhung|ma|con)\s+(?=(?:(?:toi|tui|minh|em) )?(?:dang|vua|hien tai|hien gio|bay gio|"

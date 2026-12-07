@@ -152,8 +152,8 @@ def assess_case(conv, *, corroborate=True):
 
 def detail_duration(text):
     """Keep ranges and colloquial units intact in answers about onset."""
-    number = r"(?:\d+|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|vài|mấy)"
-    unit = r"(?:ngày|tuần|tháng|giờ|tiếng|hôm|bữa)"
+    number = r"(?:\d+|m[ộo]t|hai|ba|b[ốo]n|n[ăa]m|s[áa]u|b[ảa]y|t[áa]m|ch[íi]n|v[àa]i|m[ấa]y)"
+    unit = r"(?:ng[àa]y|tu[ầa]n|th[áa]ng|gi[ờo]|ti[ếe]ng|h[ôo]m|b[ữu]a)"
     duration = re.search(
         rf"\b({number})(?:\s*(?:[-–]|\bđến\b)\s*({number})|\s+({number}))?"
         rf"\s*({unit})(?:\s+(nay|rày))?\b", text, re.I
@@ -172,8 +172,29 @@ def detail_duration(text):
     )
     if relative:
         return relative[0]
-    relative = re.search(r"\b(?:tu (?:hoi |luc )?(?:sang|trua|chieu|toi)(?: nay| qua)?|may nay|nay gio)\b", fold_text(text))
+    relative = re.search(r"\b(?:tu (?:hoi |luc |bua )?(?:hom qua|hom nay|sang|trua|chieu|toi)(?: nay| qua)?|"
+                         r"may nay|nay gio|hom ray|bua gio)\b", fold_text(text))
     return relative[0] if relative else None
+
+
+def duration_answer(text):
+    """Read a standalone time answer and keep a separate circumstance out of the time slot."""
+    parts = re.split(r"\s*[,;]\s*", text.strip(" .!?…"), maxsplit=1)
+    circumstance = None
+    if len(parts) == 2:
+        contextual = r"(?:chi )?(?:khi|luc) [^\W_][\w ]{0,49}"
+        if re.fullmatch(contextual, dialogue_phrase(parts[1])):
+            text, circumstance = parts
+        elif re.fullmatch(contextual, dialogue_phrase(parts[0])):
+            circumstance, text = parts
+    if not (duration := detail_duration(text)):
+        return None
+    time = re.sub(r"\s*[-–]\s*", " ", dialogue_phrase(duration))
+    answer = re.sub(r"\s*[-–]\s*", " ", dialogue_phrase(text))
+    if re.fullmatch(r"(?:moi |chac |khoang |chung |duoc |da |ke tu |tu )?" + re.escape(time)
+                    + r"(?: roi| lan| nay| do| toi gio| den gio| toi bay gio)?", answer):
+        return duration, circumstance
+    return None
 
 
 def mentioned_topics(text):
@@ -223,11 +244,17 @@ def chat_intent(text):
     if re.fullmatch(r"(?:vay |chot lai )?(?:toi |tui |minh |em )?(?:(?:bi|mac) gi(?: vay| roi| day)?|"
                     r"co sao (?:khong|hong)(?: ban)?)", text):
         return "assessment"
+    if re.fullmatch(r"(?:vay )?(?:tinh trang|trieu chung|dau hieu) (?:cua )?(?:toi|tui|minh|em)"
+                    r"(?: (?:hien tai|bay gio|gio))? (?:the nao|ra sao|sao roi)(?: vay)?", text):
+        return "assessment"
     if any(term in text for term in ["bi benh gi","bi binh gi","mac binh gi","co the bi gi","ket luan","chan doan","tom lai","chot lai","nghi benh gi"]):
         return "assessment"
     if any(term in text for term in ["la gi","khac","phan biet","co lay","nguyen nhan","trieu chung cua"]) and mentioned_topics(text):
         return "information"
     if re.search(r"\b(?:la gi|nghia la (?:gi|sao)|hoi ve|trieu chung cua)\b",text):
+        return "information"
+    if (re.fullmatch(r"[^!?]{2,60} co phai (?:do|vi) .+ (?:khong|hong)(?: vay)?", text)
+            and not re.search(r"\b(?:toi|tui|minh|em)\b", text.split(" co phai ", 1)[0])):
         return "information"
     if text in {"ban la ai","ban lam duoc gi","co the giup gi"}:
         return "about"
@@ -504,6 +531,10 @@ def update_profile(conv, text, understood=None):
     # Giữ ô thời gian cũ cho câu đáp riêng hoặc khi chỉ có một mốc rõ trong lượt.
     if times:
         duration = next(iter(times.values())) if len(set(times.values())) == 1 else None
+    elif not understood.get("mentions") and pending.get("field") in {"duration", "abdominal_duration"}:
+        onset = duration_answer(text)
+        duration = onset[0] if onset else None
+        understood["onset_answer"] = onset
     elif not understood.get("mentions") or re.fullmatch(r"\s*(?:từ|tu|khoảng|khoang)\b[^.!?]+[.!]?", text, re.I):
         duration = detail_duration(before_unverified_cause(text))
     else:
@@ -899,8 +930,13 @@ def compose_reply(conv, inference, intent, text):
 
 def symptom_times(conv):
     """Dùng chung mốc có thể gắn vào dấu hiệu trong cả hai kiểu tóm tắt."""
-    return [f"Thời gian {symptoms_to_vietnamese([code])[0].lower()} — {fact['duration']}"
-            for code, fact in conv["facts"].items() if fact.get("duration")]
+    lines = []
+    for code, fact in conv["facts"].items():
+        if fact.get("duration"):
+            sign = symptoms_to_vietnamese([code])[0].lower()
+            context = " · Bối cảnh người dùng kể — " + fact["circumstance"] if fact.get("circumstance") else ""
+            lines.append(f"Thời gian {sign} — {fact['duration']}{context}")
+    return lines
 
 
 def impact_phrase(profile):

@@ -78,7 +78,8 @@ _store_cache = {}
 _store_lock = threading.Lock()
 _rates = defaultdict(deque)
 _rate_lock = threading.Lock()
-PENDING_INTERRUPTS = {"pause", "mental_health", "safety_answer", "safety_recheck", "chat", "greeting", "off_topic", "information"}
+PENDING_INTERRUPTS = {"pause", "mental_health", "safety_answer", "safety_recheck", "chat", "greeting",
+                      "off_topic", "information", "other_report"}
 
 
 def get_store():
@@ -118,6 +119,13 @@ def clear_session():
     if session.get("sid"):
         get_store().delete(session["sid"])
     session.clear()
+
+
+def safety_view(conv):
+    self_flags = conv.get("safety_flags", [])
+    other_flags = conv.get("last_other_flags", [])
+    return {"urgent": bool(conv.get("urgent") or other_flags), "flags": sorted(set(self_flags + other_flags)),
+            "self_flags": self_flags, "other_person_flags": other_flags, "review_status": "research_unvalidated"}
 
 
 def detect_intent(text):
@@ -207,14 +215,18 @@ def chat():
                     extract_symptoms_with_context(factual_report, allow_other_subject=True))
         other_flags.update(assess_safety(factual_report, other_case)["flags"])
         other_entities.extend(report_entities(report, original_message, extracted, other=True))
+    conv["last_other_flags"] = sorted(other_flags)
+    if other_reports:
+        conv["last_other_report"] = conv["turn_count"]
     definitions = reported_definitions()
     if other_reports and not message:
-        conv["last_other_report"] = conv["turn_count"]
-        current_flags = conv.get("safety_flags", [])
-        flags = sorted(other_flags | set(current_flags))
-        urgent = bool(conv.get("urgent") or other_flags)
+        delivered = safety_view(conv)
+        if conv.get("pending_question"):
+            conv["pending_paused"] = "other_report"
         if conv.get("urgent"):
-            reply = emergency_reply(current_flags)
+            reply = emergency_reply(delivered["self_flags"])
+            if other_flags:
+                reply += "\n\n" + emergency_reply(other_flags, other_person=True)
         elif other_flags:
             reply = emergency_reply(other_flags, other_person=True)
             conv["last_results"] = []
@@ -223,8 +235,8 @@ def chat():
             reply = "Mô tả có nhắc đến người khác. Bạn có thể bắt đầu phiên mới để ghi riêng triệu chứng của người đó."
         remember(conv, original_message, reply)
         save_session(conv)
-        return jsonify(reply=reply, primary_intent="medical_symptom", urgent=urgent, safety={"urgent":urgent, "flags":flags,
-                       "other_person_flags":sorted(other_flags), "review_status":"research_unvalidated"}, facts=conv["facts"],
+        return jsonify(reply=reply, primary_intent="medical_symptom", urgent=delivered["urgent"], safety=delivered,
+                       facts=conv["facts"], turn=conv["turn_count"],
                        symptoms=symptoms_to_vietnamese(conv["confirmed_symptoms"]),
                        denied=symptoms_to_vietnamese(conv["denied_symptoms"]),
                        resolved=symptoms_to_vietnamese(conv["resolved_symptoms"]),
@@ -246,7 +258,7 @@ def chat():
     # After a detour, explicit mentions and typed slot values still apply. Bare
     # agreement or denial cannot be bound to a question about an older topic.
     baseline_understood = understand_turn(message, baseline_case, excluded_terms=excluded_terms,
-                                          allow_implicit=not (paused or safety_pending))
+                                          allow_implicit=not (paused or safety_pending or other_reports))
     bowel = {} if informational else bowel_observation(
         message, conv, baseline_understood, allow_reference=not (paused or safety_pending or other_reports))
     baseline_understood["bowel_update"] = bowel
@@ -308,7 +320,7 @@ def chat():
         remember(conv, original_message, reply)
         save_session(conv)
         return jsonify(reply=reply, primary_intent=primary, conversation_intent=conversational_intent,
-                       intent=intent or primary, turn=conv["turn_count"], urgent=False, safety=baseline_guard,
+                       intent=intent or primary, turn=conv["turn_count"], urgent=False, safety=safety_view(conv),
                        facts=conv["facts"], symptoms=symptoms_to_vietnamese(conv["confirmed_symptoms"]),
                        denied=symptoms_to_vietnamese(conv["denied_symptoms"]), resolved=symptoms_to_vietnamese(conv["resolved_symptoms"]),
                        unknown=symptoms_to_vietnamese(conv["unknown_symptoms"]), language_entities=other_entities,
@@ -327,6 +339,7 @@ def chat():
         conversational_intent=understood["language_intent"]
     clinical = clinical and conversational_intent not in INFORMATIONAL_INTENTS
     conv["profile_updates"] = {}
+    onset_context = None
     if clinical:
         conv["pending_question"] = baseline_case["pending_question"]
         understood["age_update"] = age_update
@@ -340,8 +353,11 @@ def chat():
             field = prior_question["field"]
             candidates = (["abdominal_pain"] if field == "abdominal_duration"
                           and "abdominal_pain" in conv["confirmed_symptoms"] else conv["confirmed_symptoms"])
-            if len(candidates) == 1 and (onset := conv["profile_updates"].get(field)):
-                conv["facts"][candidates[0]]["duration"] = onset
+            if len(candidates) == 1 and (onset := understood.get("onset_answer")):
+                fact = conv["facts"][candidates[0]]
+                fact["duration"], onset_context = onset
+                if onset_context:
+                    fact["circumstance"] = onset_context
         if conv["pending_question"] != prior_question or conv["profile_updates"] or codes or changes:
             conv.pop("pending_paused", None)
         pending_field = (conv.get("pending_question") or {}).get("field", "")
@@ -377,7 +393,11 @@ def chat():
     if guard["urgent"]:
         conv["pending_question"] = None
         reply = emergency_reply(guard["flags"])
+        if other_flags:
+            reply += "\n\n" + emergency_reply(other_flags, other_person=True)
     elif other_flags:
+        if conv.get("pending_question"):
+            conv["pending_paused"] = "other_report"
         reply = emergency_reply(other_flags, other_person=True)
     elif understood.get("ambiguous_reference"):
         conversational_intent = "clarification"
@@ -413,6 +433,7 @@ def chat():
         elif conversational_intent == "resume" and not inference.get("priority"):
             question = conv.get("pending_question")
             conv.pop("pending_paused", None)
+            conv.pop("last_other_report", None)
             conv["focus"] = "symptoms"
             reply = "Ừ, mình quay lại phần sức khỏe nhé. "
             reply += question["text"] if question else "Bạn muốn bổ sung điều gì?"
@@ -458,8 +479,10 @@ def chat():
             conv.pop("focus", None)
     if newly_resolved and present and not (guard["urgent"] or other_flags):
         reply += "\n\nĐã ghi nhận triệu chứng đã hết: " + ", ".join(newly_resolved) + "."
+    if onset_context and not (guard["urgent"] or other_flags):
+        reply += f"\n\nMình cũng ghi nhận bối cảnh bạn kể: “{onset_context}”."
     temperature = conv["profile_updates"].get("temperature_c")
-    if (temperature is not None and not guard["urgent"]
+    if (temperature is not None and not (guard["urgent"] or other_flags)
             and diagnosis.get("pattern") != "high_measured_temperature"):
         reply = f"Mình ghi nhận nhiệt độ bạn báo là {format_temperature(temperature)}.\n\n" + reply
     if other_flags:
@@ -486,8 +509,7 @@ def chat():
         return "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
     literal_entities = sorted(other_entities + report_entities(self_view, original_message, understood),
                               key=lambda item: item["span"])
-    delivered_guard = ({**guard, "urgent": True, "flags": sorted(set(guard["flags"]) | other_flags),
-                        "other_person_flags": sorted(other_flags)} if other_flags else guard)
+    delivered_guard = safety_view(conv)
     events = [event(dict(type="meta", symptoms=display, denied=denied, resolved=resolved,
                          urgent=delivered_guard["urgent"], safety=delivered_guard, uncertain=inference["uncertain"],
                          unknown=symptoms_to_vietnamese(conv.get("unknown_symptoms",[])),
@@ -512,7 +534,7 @@ def reset():
 def status():
     model = local_model()
     return jsonify(status="running", version="7.0-simple", nlp_version="3.0.3", intent_router_version="phase1.4",
-                   diagnostic_reasoning_version="phase2", hardening_version="2.1", session_type="server-side-sqlite",
+                   diagnostic_reasoning_version="phase2", hardening_version="2.1.1", session_type="server-side-sqlite",
                    backend="Sourced assessment + DDXPlus cross-check" if model else "Sourced assessment",
                    clinical_validation="not_established",
                    disease_scope=sorted({code for topic in guidance() for code in topic["diseases"]}),
@@ -553,7 +575,8 @@ def case_summary():
     if conv.get("urgent"):
         lines += ["", "Phiên có cảnh báo cần ưu tiên đánh giá y tế. Không chờ kết quả đối chiếu của ứng dụng."]
     lines += ["", "Tóm tắt phục vụ trao đổi thông tin trước khi khám."]
-    return jsonify(summary_text="\n".join(lines), urgent=bool(conv.get("urgent")), facts=conv["facts"], symptoms=symptoms_to_vietnamese(conv["confirmed_symptoms"]),
+    return jsonify(summary_text="\n".join(lines), urgent=bool(conv.get("urgent")), safety=safety_view(conv),
+                   facts=conv["facts"], symptoms=symptoms_to_vietnamese(conv["confirmed_symptoms"]),
                    denied=symptoms_to_vietnamese(conv["denied_symptoms"]),
                    resolved=symptoms_to_vietnamese(conv["resolved_symptoms"]),
                    unknown=symptoms_to_vietnamese(conv.get("unknown_symptoms", [])),

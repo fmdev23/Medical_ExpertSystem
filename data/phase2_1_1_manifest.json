@@ -1,0 +1,34 @@
+{
+  "baseline": "7093f4c874d1fbaa744b324b69df57eea6563ba0",
+  "origin": {
+    "source": "Hội thoại kỹ thuật giả lập do Codex soạn, không thu từ bệnh nhân.",
+    "review": "Nhãn được khai báo trước khi chấm. Chưa có người gắn nhãn hoặc chuyên gia lâm sàng độc lập.",
+    "historical": "Tập giữ riêng 2.1 đã biết kết quả và được dùng để chọn lớp lỗi. Giữ nguyên file làm hồi quy.",
+    "holdout": "Tập .1.1 mới, khóa dữ liệu và mã trước lần chấm đầu. Không dùng kết quả để chỉnh mã cho RC này."
+  },
+  "splits": {
+    "development": {
+      "file": "data/phase2_1_1_development.jsonl",
+      "sha256": "24cc615c29ff28d097a05ef27fea637b875522bcd5003739ea92a9389acf5c53",
+      "sessions": 6,
+      "turns": 15
+    },
+    "regression": {
+      "file": "data/phase2_1_1_regression.jsonl",
+      "sha256": "80030a85c9436b1e86b1c3b6a1751466f7baf2c2ada38f6d7266341aadb5c891",
+      "sessions": 5,
+      "turns": 42
+    },
+    "holdout": {
+      "file": "data/phase2_1_1_holdout.jsonl",
+      "sha256": "12f37c0223df0ec1d771a3d9b736446fb2da24ebb8ec24c34f6c5c78fefd0a92",
+      "sessions": 7,
+      "turns": 18
+    }
+  },
+  "holdout_overlap_check": {
+    "exact_folded_turns_with_current_split": 0,
+    "exact_folded_turns_with_four_older_suites": 0,
+    "groups_with_current_split": 0
+  }
+}

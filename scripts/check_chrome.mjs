@@ -80,10 +80,10 @@ async function submit(page, base, message, index) {
     const events = streamEvents(await response.text());
     assert.deepEqual(events.map(item => item.type), ['meta', 'text', 'done']);
     const [meta, reply, done] = events;
-    result = { meta, reply: reply.content, results: done.results };
+    result = { meta, reply: reply.content, results: done.results, transport: 'sse' };
   } else {
     const meta = await response.json();
-    result = { meta, reply: meta.reply, results: meta.results ?? [] };
+    result = { meta, reply: meta.reply, results: meta.results ?? [], transport: 'json' };
   }
   await page.waitForFunction(() => !document.getElementById('sendBtn').disabled);
   assert.equal(await composer.inputValue(), '');

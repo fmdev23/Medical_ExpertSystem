@@ -63,6 +63,17 @@ function updateProcessing(data){
     ? 'LM Studio đã phân tích câu nhập' : labels[data.response_provider];
   lastStatus=data.diagnosis?.action==='same_day'?'Nên đi khám trong ngày':label||'AI đang hỗ trợ';
 }
+function updateSafety(data){
+  if (!(data.safety?.urgent ?? data.urgent)) return false;
+  const other = Boolean(data.safety?.other_person_flags?.length);
+  const self = Boolean(data.safety?.self_flags?.length) || !other;
+  lastStatus = self && other ? 'Cảnh báo cho bạn và người được nhắc' :
+    other ? 'Cảnh báo cho người được nhắc' : 'Cần ưu tiên đánh giá y tế';
+  updateResults([]);
+  updateFollowup(null);
+  setStatus(lastStatus);
+  return true;
+}
 function appendMessage(role,text){
   const row=document.createElement('div');row.className=`msg-row ${role}-row msg-visible`;
   const bubble=document.createElement('div');bubble.className=`bubble ${role}-bubble`;
@@ -128,6 +139,7 @@ async function sendMessage(){
   const controller = new AbortController();
   activeController = controller;
   let timedOut = false;
+  let safetyActive = false;
   const deadline = setTimeout(() => {
     timedOut = true;
     controller.abort();
@@ -135,9 +147,13 @@ async function sendMessage(){
   byId('userInput').value='';autoResize(byId('userInput'));byId('sendBtn').disabled=true;appendMessage('user',text);loading(true);setStatus('Đang xử lý');
   const accept=data=>{
     if(version!==requestVersion)return;
-    if(data.type==='meta'){updateFacts(data);updateFollowup('pending_question' in data ? data.pending_question : data.followup);updateProcessing(data.processing);}
+    if(data.type==='meta'){
+      updateFacts(data);updateProcessing(data.processing);
+      safetyActive=updateSafety(data);
+      if(!safetyActive)updateFollowup('pending_question' in data ? data.pending_question : data.followup);
+    }
     if(data.type==='text'){appendMessage('bot',data.content);loading(false);}
-    if(data.type==='done')updateResults(data.results||[]);
+    if(data.type==='done'&&!safetyActive)updateResults(data.results||[]);
   };
   try{
     const response=await tabFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text}),signal:controller.signal});
@@ -161,10 +177,12 @@ async function sendMessage(){
       if(!response.ok){appendMessage('bot',data.reply||'Yêu cầu chưa thực hiện được. Vui lòng thử lại.');return;}
       if(data.intent==='reset'){byId('messages').replaceChildren();updateFacts({});updateResults([]);updateFollowup(null);lastStatus='Đang hoạt động';}
       updateProcessing(data.processing);
-      if(data.urgent)lastStatus='Cần ưu tiên đánh giá y tế';
+      const urgent=updateSafety(data);
       if(data.reply)appendMessage('bot',data.reply);
-      if(data.intent!=='greeting'&&data.intent!=='help'){updateFacts(data);updateFollowup(data.pending_question??data.followup??null);}
-      updateResults(data.results||[]);
+      if(data.intent!=='greeting'&&data.intent!=='help'){
+        updateFacts(data);if(!urgent)updateFollowup(data.pending_question??data.followup??null);
+      }
+      if(!urgent)updateResults(data.results||[]);
     }
   } catch (error) {
     if (version === requestVersion) {
@@ -196,7 +214,14 @@ function updateFollowup(question){
 async function restoreCase(){
   if(resetting)return;
   const version=requestVersion;
-  try{const data=await requestJSON('/api/case');if(version!==requestVersion||resetting)return;updateFacts(data);updateResults(data.results||[]);updateFollowup(data.followup);updateProcessing(data.processing);setStatus(lastStatus);if(data.messages?.length){byId('messages').replaceChildren();for(const message of data.messages)appendMessage(message.role==='user'?'user':'bot',message.content);}if(data.urgent)appendMessage('bot','Phiên trước có cảnh báo cần ưu tiên đánh giá y tế. Nếu dấu hiệu vẫn đang xảy ra, không chờ kết quả đối chiếu của ứng dụng.');}
+  try{
+    const data=await requestJSON('/api/case');if(version!==requestVersion||resetting)return;
+    updateFacts(data);updateProcessing(data.processing);
+    if(!updateSafety(data)){updateResults(data.results||[]);updateFollowup(data.followup);}
+    setStatus(lastStatus);
+    if(data.messages?.length){byId('messages').replaceChildren();for(const message of data.messages)appendMessage(message.role==='user'?'user':'bot',message.content);}
+    if(data.urgent)appendMessage('bot','Phiên trước có cảnh báo cần ưu tiên đánh giá y tế. Nếu dấu hiệu vẫn đang xảy ra, không chờ kết quả đối chiếu của ứng dụng.');
+  }
   catch(_){if(version===requestVersion)setStatus('Chưa tải được phiên. Bạn có thể thử làm mới.');}
 }
 async function downloadSummary(){

@@ -1,0 +1,54 @@
+name: Y-AI offline verification
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-tests:
+    name: Unit, dialogue and SQLite (backend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      APP_ENV: development
+      CHAT_PROVIDER: disabled
+      ALLOW_CLOUD_CHAT: 'false'
+      DIAGNOSIS_MODEL: disabled
+      PYTHONUTF8: '1'
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14'
+          cache: pip
+      - name: Install runtime dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run unit and API tests
+        shell: bash
+        run: |
+          mkdir -p artifacts/ci
+          python -B -m unittest -v 2>&1 | tee artifacts/ci/unit.log
+      - name: Run independent dialogue checks
+        run: |
+          python -B -m scripts.evaluate_phase1 --split all --output artifacts/ci/phase1.json
+          python -B -m scripts.evaluate_phase2_dialogue --output artifacts/ci/phase2.json
+          python -B -m scripts.evaluate_phase2_1_1 --suite data/phase2_1_1_development.jsonl --model disabled --enforce --output artifacts/ci/development.json
+          python -B -m scripts.evaluate_phase2_1_1 --suite data/phase2_1_1_regression.jsonl --model disabled --enforce --output artifacts/ci/regression.json
+          python -B -m scripts.check_phase2_1_1_restart --suite data/phase2_1_1_regression.jsonl --output artifacts/ci/sqlite-restart.json
+          python -B -m scripts.evaluate_phase2_1 --catalogue --output artifacts/ci/catalogue.json
+      - name: Upload test evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: yai-offline-results
+          path: artifacts/ci/
+          retention-days: 14
+          if-no-files-found: ignore

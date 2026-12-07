@@ -15,6 +15,7 @@ const out = resolve(destination);
 const dir = dirname(out);
 const bytes = await readFile(suite ? resolve(suite) : new URL('../data/phase2_dialogues.jsonl', import.meta.url));
 const scenarios = bytes.toString('utf8').trim().split(/\r?\n/).map(line => JSON.parse(line));
+const releaseSuite = scenarios.every(scenario => scenario.objective);
 const status = await (await fetch(base + '/api/status')).json();
 assert.equal(status.diagnostic_reasoning_version, 'phase2');
 assert.equal(status.disease_model?.model, 'bernoulli_nb');
@@ -24,6 +25,7 @@ assert.equal(configuration.cloud_chat, false);
 const { chromium } = createRequire(import.meta.url)(process.env.YAI_PLAYWRIGHT_PATH || 'playwright');
 const browser = await chromium.launch({ executablePath: installedChrome(), headless: false });
 const records = [];
+const pageErrors = [];
 let blocked = 0;
 let sessionControls;
 const evidence = new Set(['P202', 'P212', 'P225', 'P233']);
@@ -43,6 +45,7 @@ try {
     try {
       const page = await context.newPage();
       page.setDefaultTimeout(10000);
+      page.on('pageerror', error => pageErrors.push(error.message));
       assert.equal((await openSession(page, base)).turn, 0);
       for (const [index, row] of scenario.turns.entries()) {
         const start = performance.now();
@@ -61,8 +64,32 @@ try {
         assert.deepEqual(screen.denied, saved.denied.map(name => 'Không: ' + name));
         assert.deepEqual(await tags('resolved'), saved.resolved.map(name => 'Đã hết: ' + name));
         assert.deepEqual(await tags('unknown'), saved.unknown.map(name => 'Chưa rõ: ' + name));
-        records.push({ id: scenario.id, turn: index + 1, text: row.text,
-          answer: { ...entry.meta, reply: entry.reply, results: entry.results }, saved: { facts, profile, followup, urgent }, ms });
+        const observation = { id: scenario.id, turn: index + 1, text: row.text,
+          answer: { ...entry.meta, reply: entry.reply, results: entry.results },
+          saved: releaseSuite ? saved : { facts, profile, followup, urgent }, transport: entry.transport, ms };
+        if (releaseSuite) {
+          observation.ui = { consistent: true, status: screen.status };
+          if (entry.meta.urgent) {
+            assert.deepEqual(saved.safety, entry.meta.safety, 'Cờ theo chủ thể nhất quán');
+            const other = saved.safety.other_person_flags.length > 0;
+            const expected = other ? (saved.urgent ? 'Cảnh báo cho bạn và người được nhắc' : 'Cảnh báo cho người được nhắc') :
+              'Cần ưu tiên đánh giá y tế';
+            assert.equal(screen.status, expected);
+            assert.deepEqual(screen.results, []);
+            assert.ok(await page.locator('#followupPanel').isHidden());
+            if (index === 0 || scenario.id === 'D211-MIX' || scenario.id === 'R211-02') {
+              const reloaded = await openSession(page, base, true);
+              await page.waitForFunction(label => document.getElementById('statusText').textContent === label, expected);
+              assert.deepEqual(reloaded, saved);
+              assert.deepEqual((await view(page)).results, []);
+              observation.ui.reloaded = true;
+              await page.screenshot({ path: join(dir, scenario.id + '-safety.png') });
+            }
+          } else {
+            assert.equal(screen.status.startsWith('Cảnh báo cho'), false);
+          }
+        }
+        records.push(observation);
         if (evidence.has(scenario.id) && index === scenario.turns.length - 1) {
           await page.screenshot({ path: join(dir, scenario.id + '.png') });
         }
@@ -80,14 +107,47 @@ try {
         sessionControls.tabs_isolated = true;
         await secondPage.close();
       }
+      if (releaseSuite && scenario.turns.length >= 20) {
+        await page.screenshot({ path: join(dir, scenario.id + '.png') });
+        const isolated = await context.newPage();
+        assert.equal((await openSession(isolated, base)).turn, 0);
+        await isolated.route(base + '/api/chat', route => route.abort('failed'), { times: 1 });
+        await isolated.locator('#userInput').fill('Tui ho.');
+        await isolated.locator('#sendBtn').click();
+        await isolated.getByText('Kết nối bị gián đoạn.', { exact: false }).waitFor();
+        assert.ok(await isolated.locator('#sendBtn').isEnabled());
+        assert.deepEqual((await isolated.evaluate(() => requestJSON('/api/case'))).facts, {});
+        const prior = await submit(isolated, base, 'Tui 29 tuổi, bị sốt, ho, đau cơ và ớn lạnh.', 0);
+        assert.ok(prior.results.length);
+        await isolated.route(base + '/api/chat', async route => {
+          const response = await route.fetch();
+          const complete = await response.text();
+          assert.match(complete, /"type": "done"/);
+          await route.fulfill({ response, body: complete.split('\n\n').slice(0, 2).join('\n\n') + '\n\n' });
+        }, { times: 1 });
+        await isolated.locator('#userInput').fill('Con tui ho ra máu, còn tui vẫn ho.');
+        await isolated.locator('#sendBtn').click();
+        await isolated.waitForFunction(() => !document.getElementById('sendBtn').disabled);
+        await isolated.getByText('Kết nối bị gián đoạn.', { exact: false }).last().waitFor();
+        assert.deepEqual((await view(isolated)).results, []);
+        assert.equal((await view(isolated)).status, 'Cảnh báo cho người được nhắc');
+        const afterPause = await openSession(isolated, base, true);
+        assert.equal(afterPause.turn, 2);
+        assert.equal(afterPause.safety.urgent, true);
+        assert.deepEqual(afterPause.results, []);
+        await isolated.close();
+        sessionControls = { ...await checkSessionControls(page, base, await view(page), dir),
+          tabs_isolated: true, interrupted_request_did_not_modify_case: true, stale_results_hidden_before_done: true };
+      }
     } finally {
       await context.close();
     }
   }
   const browserProcesses = (await cdp.send('SystemInfo.getProcessInfo')).processInfo;
+  assert.deepEqual(pageErrors, [], 'Lỗi JavaScript không được bắt');
   await writeFile(out, JSON.stringify({ product, headless: false, blocked_external_requests: blocked,
     dataset_sha256: createHash('sha256').update(bytes).digest('hex'), records, session_controls: sessionControls,
-    browser_processes: browserProcesses }, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
+    browser_processes: browserProcesses, page_errors: pageErrors }, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
   console.log(product + ' | ' + scenarios.length + ' phiên | ' + records.length + ' lượt đã gửi qua UI');
 } finally {
   await browser.close();
