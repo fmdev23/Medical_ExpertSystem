@@ -104,7 +104,14 @@ def observations(cases, *, model):
 
 
 def measure(row, record, previous):
-    from nlp import symptoms_to_vietnamese
+    from nlp import SYMPTOM_DISPLAY
+
+    def expected_view(states, state):
+        codes = {code for code, value in states.items() if value == state}
+        # A specific fever tag already represents the default tag in this state.
+        if "high_fever" in codes:
+            codes.discard("fever")
+        return sorted(SYMPTOM_DISPLAY.get(code, code) for code in codes)
 
     answer, saved = record["answer"], record["saved"]
     actual = {code: value["state"] for code, value in saved["facts"].items()}
@@ -121,7 +128,8 @@ def measure(row, record, previous):
                               and row["text"][slice(*item["span"])] == item["evidence"] for item in reported_mentions)}
     other_evidence = bool(other_flags or any(item.get("experiencer") == "other" for item in reported_mentions))
     facts = {"exact_states": actual == row["facts"], "views": all(
-        sorted(answer.get(key, [])) == sorted(symptoms_to_vietnamese([code for code, value in actual.items() if value == state]))
+        sorted(answer.get(key, [])) == expected_view(actual, state)
+        and sorted(saved.get(key, [])) == expected_view(actual, state)
         for key, state in VIEWS.items()),
         "subject_scope": other_evidence == (row["subject"] in {"other", "both"})
                          and (row["subject"] != "other" or saved["facts"] == previous.get("facts", {}))}

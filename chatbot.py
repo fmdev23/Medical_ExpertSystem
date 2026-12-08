@@ -7,10 +7,10 @@ from pathlib import Path
 from time import monotonic
 
 from conversation import (ACTIVE_REPORTS, FACT_STATE_LABELS, age_scope, condition_terms,
-                          dialogue_phrase, record_progress, reported_condition_views)
+                          dialogue_phrase, record_progress, reported_condition_views, visible_fact_items)
 from knowledge_base import medquad_reference
 from nlp import (
-    UNFINISHED_RECOVERY, before_unverified_cause, extract_symptoms_with_context, factual_text, fold_text, format_temperature, measured_temperature,
+    SWALLOWING_PAIN, UNFINISHED_RECOVERY, before_unverified_cause, extract_symptoms_with_context, factual_text, fold_text, format_temperature, measured_temperature,
     symptom_language_candidates, symptoms_to_vietnamese,
 )
 
@@ -188,6 +188,12 @@ def detail_duration(text):
 CIRCUMSTANCE = r"(?:ch[ỉi] )?(?:khi|l[úu]c) [^\W_][\w ]{0,49}"
 ACTIVITY = r"(?:(?:khi|l[úu]c) )?(?:đang|dang) [^\W_][\w ]{0,49}"
 EVENT_LINK = r"\s+(?:thì|thi)\s+"
+WAKE_FRAME = re.compile(r"\b(?:(s[áa]ng(?: nay)?) )?"
+                        r"(?:v[ừu]a |m[ớo]i )?((?:th[ứu]c|t[ỉi]nh|ng[ủu]) d[ậa]y)\b", re.I)
+IMPACT_STATEMENT = re.compile(
+    r"\b(?:(?:khong|hong|chang) (?:bi )?anh huong(?: (?:nhieu|lam|dang ke|may))?|"
+    r"(?:bi )?anh huong (?:it|nhe|nhieu|rat nhieu))\b"
+)
 
 
 def activity_frame(text):
@@ -231,9 +237,30 @@ def duration_kind(value):
     ) and not folded.endswith(" truoc") else "onset"
 
 
+def episode_answer(text):
+    """Keep a repeat episode and an eating-related circumstance separate from onset."""
+    phrase = dialogue_phrase(text)
+    if re.fullmatch(r"(?:(?:truoc (?:khi )?an|luc chua an) (?:thi )?(?:binh thuong|chua (?:bi |thay )?dau),?\s+)?"
+                    r"(?:an xong|sau (?:khi an|bua an)) (?:thi )?(?:moi )?(?:bi|thay|cam thay)(?: (?:dau|vay|the))?", phrase):
+        return {"circumstance": "sau khi ăn"}
+    episodes = re.fullmatch(
+        r"(.+?) (?:th[ìi] )?(?:c[óo]|b[ịi])(?: (?:m[ộo]t|1) (?:l[ầa]n|c[ơo]n))?[,;] *(?:r[ồo]i )?"
+        r"(.+?) (?:th[ìi] )?(?:l[ạa]i b[ịi]|b[ịi] l[ạa]i|t[áa]i ph[áa]t|tr[ởo] l[ạa]i)(?: r[ồo]i)?",
+        text.strip(" .!?…"), re.I
+    )
+    if episodes:
+        first = duration_answer(episodes[1]) or (
+            (episodes[1], None) if dialogue_phrase(episodes[1]) in {"hom qua", "hom kia", "bua qua", "dem qua"} else None)
+        later = duration_answer(episodes[2])
+        if first and later:
+            return {"prior_episode": first[0], "recurrence": later[0]}
+    return {}
+
+
 def mentioned_topics(text):
     folded=fold_text(condition_terms(text, reported_definitions()))
-    return [topic for topic in guidance() if any(re.search(r"(?<!\w)"+re.escape(alias)+r"(?!\w)",folded) for alias in topic["aliases"])]
+    return [topic for topic in guidance() if (topic["id"] == "pharyngitis" and SWALLOWING_PAIN.search(folded)) or
+            any(re.search(r"(?<!\w)"+re.escape(alias)+r"(?!\w)",folded) for alias in topic["aliases"])]
 
 
 def assessment_question_intent(text):
@@ -264,13 +291,14 @@ def assessment_question_intent(text):
 def chat_intent(text):
     if question := assessment_question_intent(text):
         return question
+    raw_text = text
     text = " ".join(re.sub(r"[,.:;]+", " ", dialogue_phrase(text)).split())
     if re.fullmatch(r"(?:da )?(?:(?:toi|tui|minh|em) )?(?:hieu roi )?"
                     r"(?:cam on(?: ban)?(?: (?:nha(?: ban)?|nhe|da nghe(?: (?:toi|tui|minh|em))?))?|thanks|ok|duoc roi)", text):
         return "thanks"
     recap_object = (r"(?:(?:duoc )?(?:nhung )?gi|(?:nhung |cac )?(?:dieu|du kien|thong tin|trieu chung) "
                     r"(?:ma )?(?:toi|tui|minh|em) (?:vua |da |moi )?(?:ke|noi|bao))")
-    if re.search(rf"\b(?:tom (?:tat|gon|luoc)|(?:ghi nhan|ghi lai|luu lai) {recap_object}|"
+    if re.search(rf"\b(?:tom (?:tat|gon|luoc)|(?:ghi nhan|ghi lai|luu lai|nhac lai) {recap_object}|"
                  r"nay gio (?:toi|tui|minh|em) (?:da )?(?:ke|noi) (?:nhung )?gi)\b", text):
         if not re.search(r"\b(?:la gi|trieu chung cua)\b", text):
             return "summary"
@@ -279,9 +307,28 @@ def chat_intent(text):
         return "care"
     if re.fullmatch(r"(?:(?:vay )?gio|bay gio) (?:nen )?(?:lam )?sao(?: day| ta| vay| ha)?|roi sao nua", text):
         return "care"
-    if re.fullmatch(r"(?:(?:vay|gio|bay gio|chot lai|nhu vay|the thi) )*(?:(?:toi|tui|minh|em) )?"
-                    r"(?:(?:dang |co the )?(?:bi|mac) (?:benh )?(?:gi|sao)(?: vay| roi| day| ta)?|"
-                    r"co (?:sao|nguy hiem|phai (?:la )?benh gi) (?:khong|hong)(?: ban)?)", text):
+    intro = r"(?:(?:vay(?: la)?|roi|the(?: thi)?|gio|bay gio|chot lai|nhu vay|tom lai|cuoi cung|rot cuoc) )*"
+    person = r"(?:toi|tui|minh|em)"
+    suffix = r"(?: (?:vay|roi|day|ta|ban|ha|nhi|a|hem)){0,2}"
+    question = (rf"(?:(?:{person} )?(?:(?:dang |co the )?(?:bi|bii|mac) (?:(?:benh|binh) )?(?:gi|sao)|"
+                rf"co (?:van de gi|(?:sao|nguy hiem|phai (?:la )?benh gi) (?:khong|hong)))|"
+                rf"(?:tinh trang|trieu chung|dau hieu) (?:cua )?{person}(?: (?:hien tai|bay gio|gio))? (?:the nao|ra sao|sao roi)|"
+                rf"(?:cac |nhung )?(?:trieu chung|dau hieu) (?:nay|do)(?: co the)? (?:la|goi y) (?:benh|binh) gi)")
+    if re.fullmatch(intro + question + suffix, text):
+        return "assessment"
+    # A question about an unnamed sign differs from a first-person report followed by a question.
+    if re.fullmatch(r"(?:(?:toi|tui|minh|em) (?:chi )?muon hoi )?[^,.!?;]{1,80} (?:la|goi la) (?:benh|binh) gi",
+                    fold_text(raw_text).strip(" .!?,…")) and not re.search(
+                        r"\b(?:toi|tui|minh|em) (?:dang |van |con )?(?:bi|mac|thay)\b", text):
+        return "information"
+    # A retrospective question can be the last clause of a turn with new evidence.
+    if any(re.fullmatch(intro + question + suffix, dialogue_phrase(clause))
+           for clause in re.split(r"\s*(?:[,;.!?]|\b(?=vay(?: la)? [^,;.?!]+$))\s*", fold_text(raw_text), maxsplit=8)[1:]
+           if clause):
+        return "assessment"
+    if re.fullmatch(rf"(?:{intro})(?:cuoi cung|rot cuoc|chot lai) (?:la )?(?:sao|the nao){suffix}", text):
+        return "context_assessment"
+    if re.fullmatch(r"(?:tom|chot) lai(?: giup (?:toi|tui|minh|em))?", text):
         return "assessment"
     if re.fullmatch(r"(?:vay )?(?:(?:cac )?(?:trieu chung|dau hieu) (?:nay|do|nay gio) "
                     r"co lien quan(?: gi)?(?: voi nhau)? (?:khong|hong)|"
@@ -289,10 +336,7 @@ def chat_intent(text):
                     r"(?:(?:(?:toi|tui|minh|em) )?(?:doan|nghi)(?: la)? (?:tai|vi|do) .{1,60} )?"
                     r"co phai (?:do|vi) .+ (?:khong|hong))", text):
         return "context_reason"
-    if re.fullmatch(r"(?:vay )?(?:tinh trang|trieu chung|dau hieu) (?:cua )?(?:toi|tui|minh|em)"
-                    r"(?: (?:hien tai|bay gio|gio))? (?:the nao|ra sao|sao roi)(?: vay)?", text):
-        return "assessment"
-    if any(term in text for term in ["bi benh gi","bi binh gi","mac binh gi","co the bi gi","ket luan","chan doan","tom lai","chot lai","nghi benh gi"]):
+    if any(term in text for term in ["bi benh gi","bi binh gi","mac binh gi","co the bi gi","ket luan","chan doan","nghi benh gi"]):
         return "assessment"
     if any(term in text for term in ["la gi","khac","phan biet","co lay","nguyen nhan","trieu chung cua"]) and mentioned_topics(text):
         return "information"
@@ -557,6 +601,8 @@ def update_profile(conv, text, understood=None):
     if (temperature := measured_temperature(text)) is not None:
         profile["temperature_c"] = temperature
     pending = conv.get("pending_question") or {}
+    if temperature is not None and pending.get("field") == "temperature_c":
+        conv["pending_question"] = None
     if age := understood.get("age_update"):
         if "age" in age:
             profile.pop("age_group", None)
@@ -588,6 +634,9 @@ def update_profile(conv, text, understood=None):
                 lead = activity_frame(clause[len(duration):])
             if lead:
                 mention["circumstance"] = lead[0]
+            elif code == "dizziness" and (waking := WAKE_FRAME.search(clause)):
+                duration = duration or waking[1]
+                mention["circumstance"] = waking[2]
             elif span := mention.get("span"):
                 tail = before_unverified_cause(original[span[1]:mention["clause_span"][1]]).strip(" .!?…")
                 context = re.search(r"\b" + CIRCUMSTANCE + r"$", tail, re.I)
@@ -623,10 +672,21 @@ def update_profile(conv, text, understood=None):
     pregnancy = re.search(r"\b(?:toi|tui|minh|em) (?:dang )?(?:(khong|chua) )?(?:mang thai|co thai)\b", folded)
     if pregnancy:
         profile["pregnant"] = pregnancy[1] is None
-    if re.search(r"anh huong.*(?:ngu|nghi ngoi|sinh hoat|lam viec|an uong)|(?:kho|mat) ngu|khong (?:the )?ngu|ngu khong (?:yen|duoc)|khong lam viec duoc",folded):
-        profile["impact"]=("không ảnh hưởng" if re.search(r"khong (?:bi )?anh huong",folded) else
-                           "nhẹ" if "nhe" in folded else "nhiều" if re.search(r"rat|nhieu|khong (?:the )?(?:ngu|lam viec)",folded) else "có ảnh hưởng")
+    impact = IMPACT_STATEMENT.search(dialogue_phrase(text))
+    if (impact and (pending.get("field") == "impact" or conv["confirmed_symptoms"] or mentions)
+            or re.search(r"anh huong.*(?:ngu|nghi ngoi|sinh hoat|lam viec|an uong)|(?:kho|mat) ngu|"
+                         r"khong (?:the )?ngu|ngu khong (?:yen|duoc)|khong lam viec duoc", folded)):
+        stated = impact[0] if impact else folded
+        if re.search(r"(?:khong|hong|chang) (?:bi )?anh huong (?:nhieu|lam|dang ke|may)|anh huong (?:it|nhe)", stated):
+            profile["impact"] = "nhẹ"
+        elif re.search(r"(?:khong|hong|chang) (?:bi )?anh huong", stated):
+            profile["impact"] = "không ảnh hưởng"
+        else:
+            profile["impact"] = ("nhiều" if re.search(r"\b(?:rat|nhieu|khong (?:the )?(?:ngu|lam viec))\b", stated)
+                                 else "nhẹ" if re.search(r"\bnhe\b", stated) else "có ảnh hưởng")
         profile["impact_area"]="nghỉ ngơi/giấc ngủ" if re.search(r"ngu|nghi ngoi",folded) else "sinh hoạt"
+        if pending.get("field") == "impact":
+            conv["pending_question"] = None
     current = set(understood.get("confirmed", ()))
     past = {m["code"] for m in understood.get("mentions", ()) if m["temporal"] == "past" and m["state"] == "unknown"}
     ended = {code for key in ("denied", "resolved", "unknown") for code in understood.get(key, ())} - past
@@ -736,10 +796,16 @@ def next_question(conv, inference, language_suggestions=(), *, requested_assessm
     known_questions = {key.removeprefix("field:symptom:") for key in asked}
     pending = conv.get("pending_question") or {}
     age_missing = age_scope(profile) == "unknown" and not profile.get("age_unavailable")
-    if requested_assessment and inference.get("needs_age") and profile.get("age_unavailable"):
-        return None
     if inference.get("priority"):
         conv["pending_question"] = None
+        return None
+    if requested_assessment and not inference["results"] and temperature_needed(conv):
+        question = {"kind": "clarification", "field": "temperature_c", "text":
+                    "Bạn đã đo nhiệt độ chưa? Nếu vừa đo, số đo là bao nhiêu độ?"}
+        conv["pending_question"] = question
+        asked.append("field:temperature_c")
+        return question
+    if requested_assessment and inference.get("needs_age") and profile.get("age_unavailable"):
         return None
     if pending.get("field") == "age":
         if age_missing and conv["confirmed_symptoms"]:
@@ -929,7 +995,7 @@ def sourced_reply(conv, inference, rule, intent, text):
     return "\n\n".join(lines)
 
 
-def compose_reply(conv, inference, intent, text):
+def compose_reply(conv, inference, intent, text, *, added_signs=()):
     if intent in ASSESSMENT_QUESTIONS:
         return dialogue_reply(conv, inference, intent, text, {})
     if intent == "context_reason":
@@ -966,7 +1032,7 @@ def compose_reply(conv, inference, intent, text):
     if not report or (report["turn"] != conv["turn_count"] and inference.get("rule") and
                       not any(re.search(rf"\b{re.escape(alias)}\b", fold_text(text))
                               for alias in reported_definitions()[code]["aliases"])):
-        return _assessment_reply(conv, inference, intent, text)
+        return _assessment_reply(conv, inference, intent, text, added_signs=added_signs)
 
     definition = reported_definitions()[code]
     topic = next(topic for topic in guidance() if topic["id"] == definition["topic"])
@@ -1009,8 +1075,8 @@ def compose_reply(conv, inference, intent, text):
 def symptom_times(conv):
     """Dùng chung mốc có thể gắn vào dấu hiệu trong cả hai kiểu tóm tắt."""
     lines = []
-    for code, fact in conv["facts"].items():
-        if any(key in fact for key in ("duration", "circumstance", "ended_at", "frequency", "trend")):
+    for code, fact in visible_fact_items(conv):
+        if any(key in fact for key in ("duration", "circumstance", "ended_at", "frequency", "trend", "recurrence")):
             sign = symptoms_to_vietnamese([code])[0].lower()
             if fact.get("duration"):
                 lines.append(f"Thời gian {sign} — {fact['duration']}")
@@ -1018,6 +1084,8 @@ def symptom_times(conv):
                 lines.append(f"Bối cảnh {sign} — {fact['circumstance']}")
             if fact.get("frequency"):
                 lines.append(f"Tần suất {sign} — {fact['frequency']}")
+            if fact.get("prior_episode") and fact.get("recurrence"):
+                lines.append(f"Lần trước có {sign} — {fact['prior_episode']}. Xuất hiện lại — {fact['recurrence']}.")
             if fact.get("ended_at"):
                 lines.append(f"Thời điểm hết {sign} — {fact['ended_at']}")
             if fact.get("trend") in {"improving", "worse"}:
@@ -1032,7 +1100,16 @@ def impact_phrase(profile):
             + " đến " + profile.get("impact_area", "sinh hoạt"))
 
 
-def _assessment_reply(conv, inference, intent, text):
+def _reported_fever_with_throat_pain(conv):
+    return {"high_fever", "sore_throat"} <= set(conv["confirmed_symptoms"])
+
+
+def temperature_needed(conv):
+    return (_reported_fever_with_throat_pain(conv) and "temperature_c" not in conv["profile"]
+            and "field:temperature_c" not in conv["asked_questions"])
+
+
+def _assessment_reply(conv, inference, intent, text, *, added_signs=()):
     """Render a provisional impression and actions, never a medical probability."""
     if intent=="information":
         reply = information_reply(text)
@@ -1061,6 +1138,14 @@ def _assessment_reply(conv, inference, intent, text):
     present=conv["confirmed_symptoms"]
     display=", ".join(symptoms_to_vietnamese(present))
     profile=conv.get("profile",{})
+    if intent == "assessment" and not inference["results"] and _reported_fever_with_throat_pain(conv):
+        topic = next(topic for topic in guidance() if topic["id"] == "pharyngitis")
+        missing = " Số đo nhiệt độ và diễn tiến từng triệu chứng sẽ giúp làm rõ." if "temperature_c" not in profile else ""
+        return (f"Mình đã ghi nhận {display}. Các dấu hiệu này có thể có nhiều nguyên nhân. "
+                f"Chỉ dựa vào lời kể, mình chưa đủ căn cứ để xác định bệnh.{missing}\n\n"
+                "Vì bạn có đau họng kèm sốt cao, nên liên hệ cơ sở y tế để hỏi về việc đi khám sớm. "
+                "Nếu khó thở hoặc không nuốt được, hãy tìm trợ giúp khẩn cấp.\n\n"
+                f"[Nguồn NHS]({topic['url']})")
     if age_scope(profile) == "minor" and (inference["results"] or intent in {"assessment", "care"} or current_report(conv)[0]):
         recorded = f"Mình ghi nhận {display}. " if display else ""
         return recorded + "Phạm vi hiện tại là người trưởng thành. Bạn hãy trao đổi với nhân viên y tế nhi khoa về tình trạng này."
@@ -1085,12 +1170,15 @@ def _assessment_reply(conv, inference, intent, text):
             return "Mình chưa có triệu chứng đang xảy ra để nhận định. Nếu bạn còn khó chịu, hãy kể dấu hiệu rõ nhất hoặc mang phần tóm tắt phiên đến cơ sở y tế."
         return "Bạn có thể kể điều đang làm bạn khó chịu nhất, bắt đầu từ khi nào và ảnh hưởng sinh hoạt ra sao? Mình sẽ hỏi thêm khi thông tin chưa rõ."
     if rule := inference.get("rule"):
-        return sourced_reply(conv, inference, rule, intent, text)
+        reply = sourced_reply(conv, inference, rule, intent, text)
+        return f"Mình đang ghi nhận {display}.\n\n{reply}" if intent == "assessment" else reply
     new = [code for code in present if conv["facts"][code]["turn"] == conv["turn_count"]]
-    displayed = new or present
+    incremental = intent == "symptoms" and added_signs and set(present) - set(added_signs)
+    displayed = present if intent == "assessment" else (added_signs if incremental else new or present)
     labels = ", ".join(symptoms_to_vietnamese(displayed))
-    duration = conv["facts"][displayed[0]].get("duration") if len(displayed) == 1 else None
-    lines = ["Mình ghi nhận **" + labels + "**" + (" trong khoảng " + duration if duration else "") + "."]
+    duration = conv["facts"][displayed[0]].get("duration") if len(displayed) == 1 and intent != "assessment" else None
+    acknowledgement = "Mình ghi nhận thêm " if incremental else "Mình ghi nhận "
+    lines = [acknowledgement + "**" + labels + "**" + (" trong khoảng " + duration if duration else "") + "."]
     if intent == "assessment" and not complaint_path(conv):
         lines.append("Các dấu hiệu hiện có chưa đủ để nêu một nguyên nhân cụ thể. "
                      "Nếu triệu chứng kéo dài, tăng lên hoặc ảnh hưởng sinh hoạt, bạn nên đi khám và mang theo tóm tắt phiên này.")
@@ -1113,9 +1201,15 @@ def _assessment_reply(conv, inference, intent, text):
             denied=[code for code,fact in conv["facts"].items() if fact["turn"]==conv["turn_count"] and fact["state"]=="absent"]
             if denied:
                 additions.append("không có "+", ".join(symptoms_to_vietnamese(denied)))
-            if new:
-                additions.append(", ".join(symptoms_to_vietnamese(new)))
-            reply="Đã ghi nhận "+"; ".join(additions)+"." if additions else "Thông tin bạn đã cung cấp vẫn được giữ nguyên."
+            if incremental:
+                reply = acknowledgement + labels + "."
+                if additions:
+                    reply += " Đã ghi nhận " + ", ".join(additions) + "."
+            else:
+                if new:
+                    additions.append(", ".join(symptoms_to_vietnamese(new)))
+                reply = ("Đã ghi nhận " + ", ".join(additions) + "." if additions
+                         else "Thông tin bạn đã cung cấp vẫn được giữ nguyên.")
             if not conv.get("pending_question"):
                 reply+="\n\nThông tin hiện có chưa đủ để kết luận một bệnh cụ thể. "+path["seek"]
                 reply+="\n[Nguồn NHS]("+path["sources"][0]+")"

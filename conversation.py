@@ -145,7 +145,7 @@ def stated_age(text, *, bare=False, known=None):
     return None
 
 
-def age_statement(text, profile, *, awaiting=False, confirm_group=False):
+def age_statement(text, profile, *, awaiting=False, confirm_group=False, in_medical_context=False):
     """Store an exact age, an explicit group, or a choice to defer the question."""
     report = factual_text(text)
     phrase = dialogue_phrase(report)
@@ -160,7 +160,9 @@ def age_statement(text, profile, *, awaiting=False, confirm_group=False):
     if (re.search(r"\b(?:khong (?:muon|tien) (?:noi|khai|cho biet)(?: ro)? tuoi|"
                   r"(?:xin )?giu kin tuoi|bo qua (?:cau hoi |chuyen )?tuoi|"
                   r"tuoi (?:thi )?(?:(?:toi|tui|minh|em) )?(?:xin giu kin|(?:xin )?khong (?:muon|tien) (?:noi|khai)))\b", phrase)
-            or (awaiting and re.fullmatch(r"(?:(?:toi|tui|minh|em) )?khong (?:muon|tien) (?:noi|tra loi)(?: dau)?", phrase))):
+            or (awaiting and re.fullmatch(r"(?:(?:toi|tui|minh|em) )?khong (?:muon|tien) (?:noi|tra loi)(?: dau)?", phrase))
+            or ((awaiting or in_medical_context) and re.search(
+                r"\bchua (?:muon|tien) (?:noi|khai|cho biet)(?: ro)? tuoi\b", phrase))):
         return {"age_unavailable": "declined"}
     if (re.search(r"\b(?:khong nho(?: ro)?|khong biet|khong chac|chua ro) (?:chinh xac )?(?:bao nhieu )?tuoi\b", phrase)
             or (awaiting and short == "unknown")):
@@ -303,12 +305,54 @@ def bowel_observation(text, conv, understood, *, allow_reference=True):
     return bowel
 
 
+def _merge_fever_levels(conv, updates, mentions, prior_fever, prior_high):
+    """Update the severity of the same fever episode without inferring an unrelated absence."""
+    facts = conv["facts"]
+    fever = updates.get("fever")
+    high = updates.get("high_fever")
+    if not (fever or high):
+        return
+    fever_mention = mentions.get("fever", {})
+    high_mention = mentions.get("high_fever", {})
+    turn = conv["turn_count"]
+    fever_is_later = (fever_mention.get("span") or (-1,))[0] > (high_mention.get("span") or (-1,))[0]
+    linked = (prior_fever.get("implied_by") == "high_fever" or
+              ("implied_by" not in prior_fever and prior_fever.get("turn") == prior_high.get("turn")
+               and prior_fever.get("turn") is not None
+               and prior_fever.get("state") == prior_high.get("state") == "present"))
+
+    if high == "present" and (not fever or fever != "present" and not fever_is_later):
+        facts["fever"] = {**facts["high_fever"], "implied_by": "high_fever"}
+        conv["intensities"]["fever"] = conv["intensities"]["high_fever"]
+    elif fever in {"absent", "resolved", "unknown"} and fever_mention.get("temporal") != "past" and (
+            facts.get("high_fever", {}).get("state") == "present"):
+        facts["high_fever"] = {**facts["fever"], "state": fever}
+        conv["intensities"].pop("high_fever", None)
+    elif not fever and linked and prior_fever.get("state") == "present" and high in {"resolved", "absent", "unknown"}:
+        state = "resolved" if high == "resolved" else "unknown"
+        facts["fever"] = {"state": state, "turn": turn, "implied_by": "high_fever"}
+        if state == "resolved" and (ended_at := facts["high_fever"].get("ended_at")):
+            facts["fever"]["ended_at"] = ended_at
+        conv["intensities"].pop("fever", None)
+    elif fever == "present" and not fever_mention.get("implied_by"):
+        explicit_level_or_recurrence = re.search(r"\b(?:sot (?:nhe|vua)|lai|tai phat|tro lai)\b",
+                                                 fever_mention.get("match_text", "") + " " + fever_mention.get("context", ""))
+        if high is not None or explicit_level_or_recurrence:
+            facts["fever"]["implied_by"] = None
+        if not high and explicit_level_or_recurrence and prior_high.get("state") == "present":
+            facts["high_fever"] = {"state": "unknown", "turn": turn}
+            conv["intensities"].pop("high_fever", None)
+
+
 def merge_facts(conv, result):
     """Maintain one canonical state per concept; views are derived, never parallel."""
     states = [("present", "confirmed"), ("absent", "denied"), ("resolved", "resolved"), ("unknown", "unknown")]
     mentions = {m["code"]: m for m in result.get("mentions", ())}
     past_only = {m["code"] for m in mentions.values()
                  if m.get("temporal") == "past" and m["state"] == "unknown"}
+    prior_fever = conv["facts"].get("fever", {})
+    prior_high = conv["facts"].get("high_fever", {})
+    updates = {}
     for state, key in states:
         for code in result.get(key, []):
             if state == "unknown" and code in past_only and code in conv["facts"]:
@@ -328,18 +372,25 @@ def merge_facts(conv, result):
                     item["circumstance"] = mention["circumstance"]
                 if state == "present" and mention.get("frequency"):
                     item["frequency"] = mention["frequency"]
+                if state == "present" and mention.get("implied_by"):
+                    item["implied_by"] = mention["implied_by"]
                 if state == "resolved" and mention.get("ended_at"):
                     item["ended_at"] = mention["ended_at"]
             conv["facts"][code] = item
+            updates[code] = state
             if state == "present":
                 conv["intensities"][code] = result.get("intensities", {}).get(code, 1.0)
             else:
                 conv["intensities"].pop(code, None)
-            if code == "fever" and state in {"absent", "resolved", "unknown"} and "high_fever" in conv["facts"]:
-                conv["facts"]["high_fever"] = {"state": state, "turn": conv["turn_count"]}
-                conv["intensities"].pop("high_fever", None)
+    _merge_fever_levels(conv, updates, mentions, prior_fever, prior_high)
     for field, state in [("confirmed_symptoms", "present"), ("denied_symptoms", "absent"), ("resolved_symptoms", "resolved"), ("unknown_symptoms", "unknown")]:
         conv[field] = [code for code, fact in conv["facts"].items() if fact["state"] == state]
+
+
+def visible_fact_items(conv):
+    facts = conv["facts"]
+    high_state = facts.get("high_fever", {}).get("state")
+    return [(code, fact) for code, fact in facts.items() if code != "fever" or fact["state"] != high_state]
 
 
 def unresolved_conflicts(text, understood):

@@ -68,7 +68,7 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
     ],
     "sore_throat": [
         "đau rát họng", "nuốt rất đau", "đau khi nuốt",
-        "nuốt khó", "họng rát", "đau họng nhiều",
+        "họng rát", "đau họng nhiều",
         "đau họng", "viêm họng", "họng đau", "rát họng", "rát cổ họng", "cổ họng rát",
         "sore throat", "throat pain", "pharyngitis",
     ],
@@ -671,6 +671,16 @@ UNFINISHED_RECOVERY = re.compile(r"\b(?:chua|khong|chang)(?: (?:he|da))? (?:het|
 RECOVERY_AFTER_SYMPTOM = re.compile(
     r"\s+(?:(?:thi|cung) )?(?:(?:toi|tui|minh|em) )?(?:da (?:het|khoi|dut)|(?:het|khoi|dut) (?:han|roi))\b"
 )
+WAKING = r"(?:thuc|tinh|ngu) day"
+SWALLOWING_PAIN = re.compile(
+    r"\b(?:nuot(?: nuoc (?:bot|mieng))? "
+    r"(?:(?:la|thi|cam thay|thay|bi|rat|hoi|khong|chang|chua|het|con) ){0,4}"
+    r"(?:dau|rat)(?: (?:co )?hong)?\b|"
+    r"(?:dau|rat) (?:khi|luc) nuot(?: nuoc (?:bot|mieng))?\b)"
+)
+SWALLOWING_DIFFICULTY = re.compile(
+    r"\b(?:kho nuot|nuot(?: nuoc (?:bot|mieng))? (?:bi |thay )?(?:vuong|kho))\b"
+)
 
 
 def _mask_quotes(text, *, already_folded=False):
@@ -819,10 +829,18 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
             ("abdominal_pain", r"\bbung(?: (?:cu|van|dang|bi|lai|gio|thi|hoi|moi)){1,3} (?:dau|quan)\b"),
             ("runny_nose", r"\bmui(?: (?:toi|tui|minh|em))? (?:thi|cu|van|dang) chay nuoc\b"),
             ("burning_urination", r"\b(?:di )?tieu (?:vua |thi |la |thay |bi )+(?:buot|rat|dau)\b"),
-            ("dizziness", r"\bchoang(?=(?: nhe| mot chut)? (?:khi|luc) dung (?:day|len)\b)"),
+            ("dizziness", rf"\bchoang(?=(?: nhe| mot chut)? (?:khi|luc) (?:dung (?:day|len)|{WAKING})\b)"),
         ):
             for match in re.finditer(pattern, clause):
                 candidates.append((*match.span(), code, match[0]))
+        for match in SWALLOWING_PAIN.finditer(clause):
+            span = view.span(*match.span())
+            if not re.search(r"\b(?:đầu|đâu)\b", original_text(text, span)):
+                candidates.append((*match.span(), "sore_throat", match[0]))
+        for match in re.finditer(r"\bchoang\b(?! ngop)", clause):
+            if re.search(rf"\b{WAKING}(?: (?:thi|la|toi|tui|minh|em|thay|cam thay|bi|hoi|rat|khong|chua|chang)){{0,5}}\s*$",
+                         clause[:match.start()]):
+                candidates.append((*match.span(), "dizziness", match[0]))
         for match in re.finditer(r"\b(?:lien tuc|thuong xuyen) di tieu\b", clause):
             candidates.append((*match.span(), "frequent_urination", match[0]))
         for match in re.finditer(r"\b(?:va_verb mo hoi|mo hoi (?:(?:cu|lai|van) )?va_verb(?: ra)?)\b", clause):
@@ -848,7 +866,9 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                     and any(other[2] == code for other in accepted[index + 1:])):
                 continue
             state = "present"
-            assertion_prefix = UNFINISHED_RECOVERY.sub("", prefix)
+            # “Nuốt nước miếng không còn đau” carries its assertion inside the span.
+            assertion_scope = prefix + " " + key if code == "sore_throat" and SWALLOWING_PAIN.fullmatch(key) else prefix
+            assertion_prefix = UNFINISHED_RECOVERY.sub("", assertion_scope)
             uncertainty = re.sub(r"\b(?:khong|chang|chua) (?:ro|biet)\s+(?:tai sao|vi sao|nguyen nhan|sao)\b", "", assertion_prefix)
             uncertainty = re.sub(r"\b(?:o chua|chua mieng)\b", "", uncertainty)
             question_about_sign = (re.search(r"\bco\s*$", prefix)
@@ -903,13 +923,13 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
         if not (previous and previous["temporal"] == "current" and mention["temporal"] == "past"
                 and mention["state"] == "unknown"):
             by_code[code] = mention
-    if len(by_code) == 1 and re.search(r"\b(?:nhung|con) (?:hom )?nay (?:da )?(?:het|khoi)(?: roi)?\s*[.!?]?\s*$", folded.text):
+    if len(by_code) == 1 and re.search(r"\b(?:nhung|con) (?:(?:hom )?nay|gio|bay gio) (?:da )?(?:het|khoi)(?: roi)?\s*[.!?]?\s*$", folded.text):
         mention = next(iter(by_code.values()))
         if mention["temporal"] == "past" and mention["state"] in {"present", "unknown"}:
             mention["state"] = "resolved"
     # Fever levels refer to one observation; a newer general denial also clears high fever.
     if "high_fever" in by_code and by_code["high_fever"]["state"] == "present" and "fever" not in by_code:
-        by_code["fever"] = {**by_code["high_fever"], "code": "fever"}
+        by_code["fever"] = {**by_code["high_fever"], "code": "fever", "implied_by": "high_fever"}
     result = {**empty, "mentions": list(by_code.values()), "all_mentions": all_mentions}
     for code, mention in by_code.items():
         if mention["state"] == "present":
@@ -940,8 +960,14 @@ def extract_symptoms(text: str) -> List[str]:
     return extract_symptoms_with_context(text)["confirmed"]
 
 
+def visible_symptom_codes(symptoms):
+    """Collapse severity aliases within one state, keeping inference codes intact."""
+    codes = list(symptoms)
+    return [code for code in codes if code != "fever" or "high_fever" not in codes]
+
+
 def symptoms_to_vietnamese(symptoms: List[str]) -> List[str]:
-    return [SYMPTOM_DISPLAY.get(s, s) for s in symptoms]
+    return [SYMPTOM_DISPLAY.get(code, code) for code in visible_symptom_codes(symptoms)]
 
 
 def get_all_symptom_codes() -> List[str]:

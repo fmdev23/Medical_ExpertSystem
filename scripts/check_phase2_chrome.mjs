@@ -18,7 +18,8 @@ const scenarios = bytes.toString('utf8').trim().split(/\r?\n/).map(line => JSON.
 const releaseSuite = scenarios.every(scenario => scenario.objective);
 const status = await (await fetch(base + '/api/status')).json();
 assert.equal(status.diagnostic_reasoning_version, 'phase2');
-assert.equal(status.disease_model?.model, 'bernoulli_nb');
+const modelDisabled = process.env.DIAGNOSIS_MODEL === 'disabled';
+assert.equal(status.disease_model?.model ?? null, modelDisabled ? null : 'bernoulli_nb');
 const configuration = (await (await fetch(base + '/api/providers/status')).json()).chat;
 assert.equal(configuration.provider, 'disabled');
 assert.equal(configuration.cloud_chat, false);
@@ -29,7 +30,7 @@ const pageErrors = [];
 const consoleErrors = [];
 let blocked = 0;
 let sessionControls;
-const evidence = new Set(['P202', 'P212', 'P225', 'P233', 'P212-USER']);
+const evidence = new Set(['P202', 'P212', 'P225', 'P233', 'P212-USER', 'C212-SCREEN']);
 await mkdir(dir, { recursive: true });
 const cdp = await browser.newBrowserCDPSession();
 const { product } = await cdp.send('Browser.getVersion');
@@ -102,9 +103,15 @@ try {
           }
         }
         records.push(observation);
+        if (scenario.id === 'C212-SCREEN' && index === 9) {
+          await page.screenshot({ path: join(dir, 'C212-SCREEN-fever.png') });
+        }
         if (evidence.has(scenario.id) && index === scenario.turns.length - 1) {
           await page.screenshot({ path: join(dir, scenario.id + '.png') });
         }
+      }
+      if (scenario.id === 'C212-SCREEN') {
+        sessionControls = await checkSessionControls(page, base, await view(page), dir);
       }
       if (scenario.id === 'P233') {
         const secondPage = await context.newPage();

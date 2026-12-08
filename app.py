@@ -42,16 +42,18 @@ from werkzeug.exceptions import HTTPException
 from conversation import (
     FACT_STATE_LABELS, age_scope, age_statement, bowel_observation, dialogue_move, merge_facts, new_conversation,
     reported_condition_updates, reported_condition_views, short_answer_state, understand_turn, unresolved_conflicts,
+    visible_fact_items,
 )
 from chatbot import (FIELDS, INFORMATIONAL_INTENTS, assess_case, chat_intent, compose_reply, contextual_assessment,
-                     dialogue_reply, duration_answer, duration_kind, focus_reply, guidance, next_question, remember, reported_definitions, symptom_times,
-                     understand_automatic, update_profile)
+                     dialogue_reply, duration_answer, duration_kind, episode_answer, focus_reply, guidance, next_question, remember, reported_definitions, symptom_times,
+                     temperature_needed, understand_automatic, update_profile)
 from diagnosis import local_model
 from diagnosis_data import DEMO_LABELS
 from intent_router import emotion_kind, route_turn, side_reply
 from knowledge_base import get_knowledge_status
 from medical_entities import original_annotations, report_entities
-from nlp import extract_symptoms_with_context, factual_text, fold_text, format_temperature, split_subject_views, symptoms_to_vietnamese
+from nlp import (extract_symptoms_with_context, factual_text, fold_text, format_temperature, split_subject_views,
+                 symptoms_to_vietnamese, visible_symptom_codes)
 from safety import assess_safety, emergency_reply, safety_check_is_current, safety_report
 from storage import Store
 
@@ -79,7 +81,8 @@ _store_lock = threading.Lock()
 _rates = defaultdict(deque)
 _rate_lock = threading.Lock()
 PENDING_INTERRUPTS = {"pause", "mental_health", "safety_answer", "safety_recheck", "chat", "greeting",
-                      "off_topic", "information", "other_report"}
+                      "off_topic", "information", "other_report", "resume_emotional", "wellbeing_question",
+                      "swallowing_question", "episode_reference", "context_assessment"}
 
 
 def get_store():
@@ -269,7 +272,8 @@ def chat():
     baseline_understood["bowel_update"] = bowel
     awaiting_age = prior_question.get("field") == "age" and not (paused or safety_pending or other_reports)
     age_update = age_statement(message, conv["profile"], awaiting=awaiting_age,
-                               confirm_group=awaiting_age and prior_question.get("group_confirmation", False))
+                               confirm_group=awaiting_age and prior_question.get("group_confirmation", False),
+                               in_medical_context=bool(conv["facts"]))
     baseline_understood["age_update"] = age_update
     codes = {code for field in FIELDS.values() for code in baseline_understood.get(field, ())}
     if changes or (codes and (move != "vague" or codes != set(baseline_understood.get("unknown", ())))):
@@ -349,6 +353,7 @@ def chat():
     clinical = clinical and conversational_intent not in INFORMATIONAL_INTENTS
     conv["profile_updates"] = {}
     onset_context = None
+    episode = {}
     previous_facts = conv["facts"].copy()
     if clinical:
         conv["pending_question"] = baseline_case["pending_question"]
@@ -361,6 +366,12 @@ def chat():
             understood["onset_answer"] = duration_answer(message)
         update_profile(conv, message, understood)
         merge_facts(conv, understood)
+        if conversational_intent == "episode_timing":
+            episode = episode_answer(message)
+            symptom = visible_symptom_codes(conv["confirmed_symptoms"])[0]
+            conv["facts"][symptom].update(episode, turn=conv["turn_count"])
+            if "recurrence" in episode and prior_question.get("field") in {"duration", "abdominal_duration"}:
+                conv["pending_question"] = None
         if conversational_intent == "onset_context":
             onset_context = re.sub(r"^m[ớo]i b[ịi] ", "", message.strip(" .!?…"), flags=re.I)
             conv["facts"][conv["confirmed_symptoms"][0]]["circumstance"] = onset_context
@@ -473,6 +484,15 @@ def chat():
         elif conversational_intent == "onset_unknown" and not inference.get("priority"):
             conv["pending_question"] = None
             reply = "Không sao, mình để trống thời điểm bắt đầu. Nếu nhớ ra, bạn có thể bổ sung sau."
+        elif conversational_intent == "temperature_unavailable" and not inference.get("priority"):
+            conv["pending_question"] = None
+            reply = "Mình ghi nhận bạn chưa có số đo. Bạn có thể bổ sung nếu đo được hoặc báo số đo khi đi khám."
+        elif episode and not inference.get("priority"):
+            sign = symptoms_to_vietnamese([symptom])[0].lower()
+            if "recurrence" in episode:
+                reply = f"Mình ghi nhận bạn có {sign} vào {episode['prior_episode']} và thấy lại vào {episode['recurrence']}."
+            else:
+                reply = f"Mình ghi nhận bạn thấy {sign} {episode['circumstance']}."
         elif (age_update and not (present or codes or changes or inference.get("priority"))
               and set(conv["profile_updates"]) <= set(age_update)):
             reply = "Mình đã ghi nhận thông tin về tuổi. Bạn có thể kể điều muốn hỏi về sức khỏe."
@@ -493,20 +513,24 @@ def chat():
             conversational_intent = "clarification"
             reply = focus_reply(conv, inference, conversational_intent, message)
         else:
-            repeated_onset = (conversational_intent == "symptoms" and bool(codes) and not conv["profile_updates"]
-                              and not changes and all(previous_facts.get(code, {}).get("state") == "present"
-                                  and previous_facts[code].get("duration")
-                                  and {k: v for k, v in previous_facts[code].items() if k != "turn"}
-                                  == {k: v for k, v in conv["facts"][code].items() if k != "turn"} for code in codes)
-                              and any(m.get("duration") for m in understood.get("mentions", ())))
+            mentions = understood.get("mentions", ())
+            repeated = (conversational_intent == "symptoms" and mentions and codes and not conv["profile_updates"]
+                        and not changes and all(previous_facts.get(code, {}).get("state") == "present"
+                            and {k: v for k, v in previous_facts[code].items() if k != "turn"}
+                            == {k: v for k, v in conv["facts"][code].items() if k != "turn"} for code in codes))
+            repeated_onset = repeated and any(m.get("duration") for m in mentions)
             if ((conversational_intent == "symptoms" and (present or suggestions or changes) and not repeated_onset)
-                or (conversational_intent == "assessment" and changes)
+                or (conversational_intent == "assessment" and (changes or not inference["results"] and temperature_needed(conv)))
                 or (inference.get("needs_age") and conversational_intent in {"assessment", "care"})):
                 followup = next_question(conv, inference, suggestions,
                                          requested_assessment=conversational_intent in {"assessment", "care"})
-            reply = compose_reply(conv, inference, conversational_intent, message)
+            added_signs = [code for code in present if previous_facts.get(code, {}).get("state") != "present"]
+            reply = compose_reply(conv, inference, conversational_intent, message, added_signs=added_signs)
             if repeated_onset and not inference.get("priority"):
                 reply = "Mình đã ghi thời gian bạn vừa nhắc. Bạn có thể kể thêm điều mới thấy khó chịu."
+            elif repeated and not inference.get("priority") and not inference["results"]:
+                labels = ", ".join(symptoms_to_vietnamese([code for code in present if code in codes]))
+                reply = f"Mình vẫn ghi nhận {labels.lower()}. Bạn có thể kể thêm nếu có thay đổi."
             elif understood.get("onset_answer") and not inference.get("priority") and not inference["results"]:
                 reply = f"Mình ghi nhận mốc thời gian bạn kể là “{understood['onset_answer'][0]}”."
             if primary == "medical_symptom" and emotion_kind(fold_text(message)):
@@ -602,7 +626,7 @@ def case_summary():
         if conv.get("profile",{}).get(key):
             lines.append(label+": "+str(conv["profile"][key]))
     lines += ["", "Dữ kiện hiện tại:"]
-    lines += [SYMPTOM_DISPLAY.get(code,code) + ": " + FACT_STATE_LABELS[fact["state"]] for code,fact in conv["facts"].items()]
+    lines += [SYMPTOM_DISPLAY.get(code,code) + ": " + FACT_STATE_LABELS[fact["state"]] for code,fact in visible_fact_items(conv)]
     reports = reported_condition_views(conv, reported_definitions())
     if reports:
         lines += ["", "Thông tin bệnh do bạn cung cấp"]
