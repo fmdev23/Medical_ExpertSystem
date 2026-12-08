@@ -215,7 +215,7 @@ def dialogue_move(text):
     if re.fullmatch(r"(?:do(?: hon| nhieu| nhieu hon)?(?: (?:chut|ti))?(?: roi)?|bot(?: chut| nhieu)?(?: roi)?|"
                     r"con chut|nang (?:hon|them)|te hon|kho chiu hon|(?:cung )?hoi hoi)", trend):
         return "progress"
-    if re.fullmatch(r"(?:khong (?:biet|ro)(?: nua| noi sao)?|hong (?:biet|ro)(?: nua| noi sao)?|"
+    if re.fullmatch(r"(?:cung )?(?:(?:khong|hong) (?:biet|ro)(?: (?:noi|ta|ke) sao)?(?: nua)?|"
                     r"khong nho(?: ro)?(?: dau| nua)?|chang biet noi sao|kho noi qua|ky ky(?: sao)?|kho chiu qua|khong on(?: lam)?|sao sao ay)", trend):
         return "vague"
     return None

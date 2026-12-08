@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import app as web
-from nlp import extract_symptoms_with_context, swallowing_difficulty_state
+from nlp import DIFFICULTY_SWALLOWING, extract_symptoms_with_context, swallowing_difficulty_state
 from test_app import unpack
 
 
@@ -31,13 +31,18 @@ class HardeningRegressionTests(unittest.TestCase):
     def case(self):
         return self.client.get("/api/case").json
 
+    def assert_swallowing(self, reply, state, *, only_fact=False):
+        if only_fact:
+            self.assertEqual(set(reply["facts"]), {DIFFICULTY_SWALLOWING})
+        self.assertEqual(reply["facts"][DIFFICULTY_SWALLOWING]["state"], state)
+
     def test_swallowing_difficulty_standalone_and_inability(self):
         for phrase in ("Khó nuốt.", "Nuốt khó.", "Nuốt nước bọt bị vướng.", "Tôi cảm thấy khó nuốt."):
             with self.subTest(phrase=phrase):
                 reply = self.fresh_send(phrase)
                 self.assertEqual(reply["conversation_intent"], "swallowing_question")
                 self.assertFalse(reply["urgent"])
-                self.assertEqual(reply["facts"], {})
+                self.assert_swallowing(reply, "present", only_fact=True)
                 self.assertIsNone(reply["followup"])
                 self.assertIn("khó trôi", reply["reply"])
                 self.assertNotIn("sore_throat", reply["facts"])
@@ -47,7 +52,7 @@ class HardeningRegressionTests(unittest.TestCase):
                 reply = self.fresh_send(phrase)
                 self.assertTrue(reply["urgent"])
                 self.assertEqual(reply["safety"]["self_flags"], ["inability_to_swallow"])
-                self.assertEqual(reply["facts"], {})
+                self.assert_swallowing(reply, "present", only_fact=True)
                 self.assertIn("115", reply["reply"])
 
     def test_swallowing_difficulty_with_cooccurring_symptoms(self):
@@ -60,7 +65,7 @@ class HardeningRegressionTests(unittest.TestCase):
         with_high_fever = self.fresh_send("Tôi bị sốt cao và khó nuốt.")
         self.assertEqual(with_high_fever["facts"]["high_fever"]["state"], "present")
         self.assertEqual(with_high_fever["facts"]["fever"]["state"], "present")
-        self.assertEqual(with_high_fever["symptoms"], ["Sốt cao"])
+        self.assertEqual(with_high_fever["symptoms"], ["Sốt cao", "Khó nuốt"])
         self.assertFalse(with_high_fever["urgent"])
         self.assertIn("khó trôi", with_high_fever["reply"])
 
@@ -82,6 +87,7 @@ class HardeningRegressionTests(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 pain = self.fresh_send(phrase)
                 self.assertEqual(pain["facts"]["sore_throat"]["state"], "present")
+                self.assertNotIn(DIFFICULTY_SWALLOWING, pain["facts"])
                 self.assertFalse(pain["urgent"])
                 self.assertNotIn("khó trôi", pain["reply"])
 
@@ -89,7 +95,7 @@ class HardeningRegressionTests(unittest.TestCase):
         for phrase in ("Tôi không khó nuốt.", "Tôi không bị vướng khi nuốt."):
             with self.subTest(phrase=phrase):
                 reply = self.fresh_send(phrase)
-                self.assertEqual(reply["facts"], {})
+                self.assert_swallowing(reply, "absent", only_fact=True)
                 self.assertFalse(reply["urgent"])
                 self.assertNotIn("khó trôi", reply["reply"])
                 self.assertIsNone(reply["followup"])
@@ -124,13 +130,16 @@ class HardeningRegressionTests(unittest.TestCase):
         self.assertEqual(other_unable["safety"]["other_person_flags"], ["inability_to_swallow"])
         self.assertFalse(self.case()["urgent"])
 
-        for phrase in (
-            "Trước đây tôi khó nuốt nhưng giờ hết rồi.",
-            "Trước đây tôi từng không nuốt được nhưng giờ hết rồi.",
+        for phrase, state in (
+            ("Trước đây tôi khó nuốt nhưng giờ hết rồi.", "resolved"),
+            ("Trước đây tôi từng không nuốt được nhưng giờ hết rồi.", None),
         ):
             with self.subTest(phrase=phrase):
                 reply = self.fresh_send(phrase)
-                self.assertEqual(reply["facts"], {})
+                if state:
+                    self.assert_swallowing(reply, state, only_fact=True)
+                else:
+                    self.assertEqual(reply["facts"], {})
                 self.assertFalse(reply["urgent"])
                 self.assertNotIn("khó trôi", reply["reply"])
 
@@ -259,15 +268,18 @@ class HardeningRegressionTests(unittest.TestCase):
         self.assertEqual(more["results"], [])
 
     def test_complete_swallowing_failure_requires_current_asserted_evidence(self):
-        for phrase in ("Tui nuốt cơm không trôi nhưng uống nước được.",
-                       "Tôi đâu có đến mức không nuốt được.",
-                       "Có phải tôi không nuốt được không?",
-                       "Hôm qua không nuốt được, giờ đã nuốt được.",
-                       "Tui khó trôi khi nuốt."):
+        for phrase, difficulty in (("Tui nuốt cơm không trôi nhưng uống nước được.", True),
+                                   ("Tôi đâu có đến mức không nuốt được.", False),
+                                   ("Có phải tôi không nuốt được không?", False),
+                                   ("Hôm qua không nuốt được, giờ đã nuốt được.", False),
+                                   ("Tui khó trôi khi nuốt.", True)):
             with self.subTest(phrase=phrase):
                 reply = self.fresh_send(phrase)
                 self.assertFalse(reply["urgent"])
-                self.assertEqual(reply["facts"], {})
+                if difficulty:
+                    self.assert_swallowing(reply, "present", only_fact=True)
+                else:
+                    self.assertEqual(reply["facts"], {})
                 self.assertEqual(reply["results"], [])
         for phrase in ("Đau họng đến mức không nuốt nước miếng được.",
                        "Tôi nuốt không được nước bọt.",
@@ -282,7 +294,7 @@ class HardeningRegressionTests(unittest.TestCase):
     def test_swallowing_with_breathing_distress_is_scoped(self):
         active = self.fresh_send("Tôi khó nuốt và khó thở.")
         self.assertIn("swallowing_with_breathing_difficulty", active["safety"]["self_flags"])
-        self.assertEqual(active["symptoms"], ["Khó thở"])
+        self.assertEqual(set(active["symptoms"]), {"Khó nuốt", "Khó thở"})
         negative = self.fresh_send("Tôi khó nuốt nhưng không khó thở.")
         self.assertFalse(negative["urgent"])
         other = self.fresh_send("Ba tui khó nuốt và khó thở.")

@@ -30,7 +30,8 @@ const pageErrors = [];
 const consoleErrors = [];
 let blocked = 0;
 let sessionControls;
-const evidence = new Set(['P202', 'P212', 'P225', 'P233', 'P212-USER', 'C212-SCREEN', 'H2121-A', 'H2121-B', 'H2121-D']);
+const evidence = new Set(['P202', 'P212', 'P225', 'P233', 'P212-USER', 'C212-SCREEN', 'H2121-A', 'H2121-B', 'H2121-D',
+  'dev-life', 'dev-pause', 'hold-resolve']);
 await mkdir(dir, { recursive: true });
 const cdp = await browser.newBrowserCDPSession();
 const { product } = await cdp.send('Browser.getVersion');

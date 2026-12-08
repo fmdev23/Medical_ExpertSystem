@@ -5,7 +5,7 @@ from chatbot import (CIRCUMSTANCE, FIELDS, IMPACT_STATEMENT, INFORMATIONAL_INTEN
                      mentioned_topics, mental_health_concern)
 from conversation import dialogue_phrase
 from medical_entities import find_entities
-from nlp import (SWALLOWING_DIFFICULTY, extract_symptoms_with_context, factual_text, fold_assertions,
+from nlp import (DIFFICULTY_SWALLOWING, SWALLOWING_DIFFICULTY, extract_symptoms_with_context, factual_text, fold_assertions,
                  measured_temperature, swallowing_difficulty_state, symptom_language_candidates, visible_symptom_codes)
 from safety import SAFETY_QUESTION, SIGN_MENTION
 from symptom_ranking import clarification_candidate
@@ -22,6 +22,7 @@ def emotion_kind(phrase):
     if (re.search(r"\b(?:buon(?! (?:non|oi|ngu|tieu|di ngoai|di cau|cuoi))|chan qua|chan nan|ap luc|stress|"
                   r"so qua|lo qua|nang long|long (?:thay )?nang (?:qua|triu))\b", phrase)
             or re.search(r"\b(?:toi|tui|minh|em) (?:dang |thay )?(?:rau|lo (?:vi|chuyen|lam|cho))\b", phrase)
+            or re.search(r"\b(?:hoi |rat |dang )lo(?: lang)?(?=\s*(?:[,;.!?]|$)| (?:khong|chua) biet\b)", phrase)
             or mental_health_concern(phrase)):
         return "feelings"
     return None
@@ -37,7 +38,7 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
     if age and not has_physical and not changes:
         if "age_unavailable" in age:
             return "clarification", "age_preference"
-        return ("clarification" if pending.get("field") == "age" else "medical_symptom"), "symptoms"
+        return ("clarification" if pending.get("field") == "age" or conv["facts"] else "medical_symptom"), "symptoms"
     if (pending and not has_physical and re.fullmatch(
             r"(?:thoi )?(?:bo qua|bo|cho qua) (?:cau hoi(?: nay| do)?|cau (?:nay|do))(?: di)?|"
             r"(?:(?:toi|tui|minh|em) )?khong muon tra loi(?: cau (?:nay|do))?(?: dau)?", phrase)):
@@ -56,6 +57,10 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
                         r"(?:mua|nang|nong|lanh|co gio|ram|nhieu may)\b", phrase)
     if (aside or weather) and not (has_physical or changes):
         return "off_topic", "off_topic"
+    if not (has_physical or changes or feeling) and re.fullmatch(
+            r"(?:(?:khong|hong) co gi(?: dau)?[, ]+)?(?:(?:tui|toi|minh|em) )?(?:chi )?hoi choi(?: thoi| do)?",
+            phrase):
+        return "casual", "pause"
     if re.search(r"\b(?:bo qua|doi chu de|chuyen chu de|(?:khong|hong) muon (?:noi|ke|tra loi))\b", phrase) and not has_physical:
         return "casual", "pause"
     if not has_physical and not changes:
@@ -88,13 +93,25 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
             return "health_information", "information"
     if hypothetical:
         return "health_information", "information"
+    if not (has_physical or changes or feeling) and re.fullmatch(
+            r"(?:(?:gan day|dao nay|may (?:bua|hom|ngay) nay) )?"
+            r"(?:(?:toi|tui|minh|em) )?an(?: (?:vao|vo))? (?:khong|hong) (?:con )?(?:thay )?ngon",
+            phrase):
+        return "unknown", "appetite_question"
     if detail == "symptoms" and not (has_physical or changes or feeling) and re.fullmatch(
             r"(?:(?:hom nay|bua nay|nay|may nay|sang nay|gio) )?(?:(?:toi|tui|minh|em) )?"
-            r"(?:(?:thay|cam thay) )?(?:(?:trong )?nguoi )?(?:khong|hong|chua) (?:duoc )?khoe"
-            r"(?: (?:lam|may|chut nao|nom na))?", phrase):
+            r"(?:(?:thay|cam thay) )?(?:(?:(?:trong )?nguoi )?(?:khong|hong|chua) (?:duoc )?khoe"
+            r"(?: (?:lam|may|chut nao|nom na))?|(?:trong )?nguoi (?:ky ky|la la|khang khac))", phrase):
         return "unknown", "wellbeing_question"
     swallowing = swallowing_difficulty_state(text)
     if swallowing:
+        if codes == {DIFFICULTY_SWALLOWING} and not changes:
+            observation = next(item for item in understood["mentions"] if item["code"] == DIFFICULTY_SWALLOWING)
+            detail = {"absent": "swallowing_absent", "resolved": "swallowing_resolved"}.get(
+                observation["state"], "swallowing_question")
+            if observation["temporal"] == "past":
+                detail = "swallowing_history"
+            return "medical_symptom", detail
         if swallowing["state"] == "present" and not (codes or changes):
             return "unknown", "swallowing_question"
         if not (codes or changes or feeling):
@@ -184,6 +201,8 @@ def side_reply(conv, text, detail):
     phrase = dialogue_phrase(text)
     if detail == "wellbeing_question":
         return "Bạn thấy không khỏe trong người, đang không ổn về tinh thần, hay cả hai? Bạn có thể kể trước điều làm bạn khó chịu nhất."
+    if detail == "appetite_question":
+        return "Bạn thấy ít muốn ăn hơn thường ngày, hay vẫn muốn ăn nhưng món ăn có vị khác trước?"
     if detail == "swallowing_question":
         return ("Bạn thấy đau khi nuốt, hay thức ăn hoặc nước bị vướng và khó trôi? Nếu thực sự khó nuốt, bạn nên liên hệ "
                 "cơ sở y tế sớm để được đánh giá. Nếu không nuốt được hoặc khó thở, hãy tìm trợ giúp khẩn cấp.\n\n"
@@ -194,6 +213,8 @@ def side_reply(conv, text, detail):
         return "Mình ghi nhận bạn vẫn nuốt được. Hiện bạn còn thấy đau hoặc vướng khi nuốt không?"
     if detail == "swallowing_resolved":
         return "Mình ghi nhận trước đây bạn từng khó nuốt nhưng hiện đã hết. Hiện bạn còn khó chịu nào khác không?"
+    if detail == "swallowing_history":
+        return "Mình ghi nhận bạn từng khó nuốt. Hiện giờ bạn còn bị vướng hay khó trôi khi nuốt không?"
     if detail == "context_assessment":
         return "Bạn muốn mình nhận định về tình trạng sức khỏe hay giải thích chuyện nào vừa nói?"
     if detail == "episode_reference":

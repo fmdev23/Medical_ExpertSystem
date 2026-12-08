@@ -129,7 +129,9 @@ class ClosureDialogueTests(unittest.TestCase):
         for phrase in ("Nuốt bị vướng.", "Nuốt khó."):
             with self.subTest(phrase=phrase):
                 self.assertIn("khó trôi", self.send(phrase)["reply"])
-                self.assertEqual(self.case()["facts"], {})
+                facts = self.case()["facts"]
+                self.assertEqual(set(facts), {"difficulty_swallowing"})
+                self.assertEqual(facts["difficulty_swallowing"]["state"], "present")
 
     def test_fevers_keep_distinct_internal_levels_and_one_tag(self):
         simple = self.send("Tôi bị sốt.")

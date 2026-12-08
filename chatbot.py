@@ -10,7 +10,7 @@ from conversation import (ACTIVE_REPORTS, FACT_STATE_LABELS, age_scope, conditio
                           dialogue_phrase, record_progress, reported_condition_views, visible_fact_items)
 from knowledge_base import medquad_reference
 from nlp import (
-    SWALLOWING_DIFFICULTY, SWALLOWING_PAIN, UNFINISHED_RECOVERY, before_unverified_cause, extract_symptoms_with_context, factual_text, fold_text, format_temperature, measured_temperature,
+    DIFFICULTY_SWALLOWING, SWALLOWING_DIFFICULTY, SWALLOWING_PAIN, UNFINISHED_RECOVERY, before_unverified_cause, extract_symptoms_with_context, factual_text, fold_text, format_temperature, measured_temperature,
     symptom_language_candidates, symptoms_to_vietnamese, visible_symptom_codes,
 )
 
@@ -316,6 +316,9 @@ def chat_intent(text):
                 rf"(?:cac |nhung )?(?:trieu chung|dau hieu) (?:nay|do)(?: co the)? (?:la|goi y) (?:benh|binh) gi)")
     if re.fullmatch(intro + question + suffix, text):
         return "assessment"
+    if re.fullmatch(rf"(?:ua )?{intro}(?:cai (?:nay|do)|(?:dau hieu|trieu chung) (?:nay|do)) "
+                    rf"co (?:nguy hiem|sao) (?:khong|hong){suffix}", text):
+        return "context_assessment"
     # A question about an unnamed sign differs from a first-person report followed by a question.
     if re.fullmatch(r"(?:(?:toi|tui|minh|em) (?:chi )?muon hoi )?[^,.!?;]{1,80} (?:la|goi la) (?:benh|binh) gi",
                     fold_text(raw_text).strip(" .!?,…")) and not re.search(
@@ -537,6 +540,8 @@ def understand_automatic(text, conv, base=None):
     if learned["status"]=="ready":
         for item in learned["extraction"].get("mentions",[]):
             state, code, context = item["state"], item["code"], item["context"]
+            if code == DIFFICULTY_SWALLOWING:
+                continue
             context=re.sub(r"\b(?:o chua|chua mieng)\b","",context)
             context = UNFINISHED_RECOVERY.sub("", context)
             cue={"absent":r"\b(khong|chang|chua|no|not)\b", "resolved":r"\b(het|khoi|khong con)\b", "unknown":r"\b(chua ro|khong ro|khong chac|co le|hinh nhu)\b"}.get(state)

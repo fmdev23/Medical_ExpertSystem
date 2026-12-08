@@ -387,7 +387,10 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
 
 
 # ─── DISPLAY NAMES ────────────────────────
+DIFFICULTY_SWALLOWING = "difficulty_swallowing"
+
 SYMPTOM_DISPLAY: Dict[str, str] = {
+    DIFFICULTY_SWALLOWING: "Khó nuốt",
     # Hô hấp
     "fever":               "Sốt",
     "high_fever":          "Sốt cao",
@@ -608,6 +611,8 @@ def _vietnamese_words(text):
 def _symptom_word_index():
     index = defaultdict(set)
     for code, label in SYMPTOM_DISPLAY.items():
+        if code == DIFFICULTY_SWALLOWING:
+            continue
         counts = Counter(word for phrase in SYMPTOM_KEYWORDS_RAW.get(code, ()) for word in _vietnamese_words(phrase))
         terms = _vietnamese_words(label) | {word for word, count in counts.items() if count >= 2}
         for term in terms:
@@ -804,10 +809,15 @@ def _normalize_for_extraction(text: str):
 
 
 def swallowing_difficulty_state(text: str, *, allow_other_subject: bool = False):
-    """Return assertion state for dysphagia/inability to swallow without creating a fake symptom code."""
+    """Return the latest swallowing observation, including evidence for Safety."""
     norm, folded = _normalize_for_extraction(text)
     if not allow_other_subject and OTHER_PERSON.search(subject_text(norm.text)):
         return None
+    mentions = _swallowing_mentions(text, folded)
+    return mentions[-1] if mentions else None
+
+
+def _swallowing_mentions(text, folded):
     mentions = []
     for view in _assertion_views(folded):
         clause = view.text
@@ -840,20 +850,27 @@ def swallowing_difficulty_state(text: str, *, allow_other_subject: bool = False)
                   or (prefix_span := view.span(0, begin)) and re.search(
                       r"\bđâu có\b", original_text(text, prefix_span))):
                 state = "unknown" if inability and re.search(r"\b(?:den|toi) muc\b", uncertainty) else "absent"
-            mentions.append({"state": state, "temporal": "past" if past else "current", "inability": inability})
+            mentions.append({
+                "state": state, "temporal": "past" if past else "current", "inability": inability,
+                "question": bool(question),
+                "recurrent_choking": bool(re.fullmatch(RECURRENT_CHOKING, match[0])),
+                "span": view.span(begin, finish), "clause_span": view.span(0, len(clause)),
+                "normalized_span": (begin, finish), "match_text": match[0],
+                "context": prefix + " [SYM] " + suffix,
+            })
     if not mentions:
-        return None
+        return []
     latest = mentions[-1]
     factual = " ".join(view.text for view in _factual_views(folded)) if latest["inability"] else ""
     if _SWALLOW_RECOVERY.search(factual):
-        return {**latest, "state": "resolved"}
-    if latest == {"state": "unknown", "temporal": "past", "inability": True} and re.search(
-            r"\b(?:hien (?:gio|tai)|(?:bay )?gio|nay) van (?:vay|the)(?: roi)?\s*[.!?]?\s*$", factual):
-        return {"state": "present", "temporal": "current", "inability": True}
-    if len(mentions) == 1 and latest["temporal"] == "past" and re.search(
-            r"\b(?:nhung|con) (?:(?:hom )?nay|gio|bay gio) (?:da )?(?:het|khoi)(?: roi)?\s*[.!?]?\s*$", folded.text):
         latest["state"] = "resolved"
-    return latest
+    elif latest["state"] == "unknown" and latest["temporal"] == "past" and latest["inability"] and re.search(
+            r"\b(?:hien (?:gio|tai)|(?:bay )?gio|nay) van (?:vay|the)(?: roi)?\s*[.!?]?\s*$", factual):
+        latest.update(state="present", temporal="current")
+    elif len(mentions) == 1 and latest["temporal"] == "past" and re.search(
+            r"\b(?:nhung|con) (?:(?:hom )?nay|gio|bay gio) (?:da )?(?:het|khoi)(?: roi)?\s*[.!?]?\s*$", folded.text):
+        latest.update(state="resolved", temporal="current")
+    return mentions
 
 
 def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = False, excluded_terms=()) -> Dict:
@@ -883,6 +900,10 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
             for match in pattern.finditer(clause):
                 span = view.span(*match.span())
                 literal = original_text(text, span)
+                if (code == "loss_of_appetite" and key in {"an khong ngon", "an khong thay ngon"}
+                        and re.search(r"\b(?:mon(?: an)?|do an|com|canh) (?:nay|do|kia|o day)\s*$",
+                                      clause[:match.start()])):
+                    continue
                 if key == "ho" and literal != "ho":
                     continue
                 if key == "oi" and (literal == "ơi" or (literal == "oi" and
@@ -1002,6 +1023,22 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                                            fold_assertions(text[clause_end[1]:])):
                     mention["level_reduced"] = True
             all_mentions.append(mention)
+    swallowing_mentions = _swallowing_mentions(text, folded) if SWALLOWING_DIFFICULTY.search(folded.text) else ()
+    for swallowing in swallowing_mentions:
+        if not swallowing["span"] or swallowing["question"] or swallowing["recurrent_choking"]:
+            continue
+        # Being able to swallow again does not establish that all difficulty has ended.
+        if swallowing["inability"] and swallowing["state"] != "present" and not (
+                swallowing["state"] == "unknown" and swallowing["temporal"] == "past"):
+            continue
+        all_mentions.append({
+            **swallowing, "code": DIFFICULTY_SWALLOWING, "evidence": text[slice(*swallowing["span"])],
+            "intensity": 1.0, "entity_type": "SYMPTOM", "method": "dictionary_or_rule",
+            "confidence": None, "severity": "unspecified",
+            "experiencer": "other" if allow_other_subject else "self",
+        })
+    if swallowing_mentions:
+        all_mentions.sort(key=lambda mention: mention["span"] or (len(text), len(text)))
     # A denied or ended specific sign does not assert that its generic sign is absent or ended.
     specific_spans = [m["span"] for m in all_mentions if m["code"] == "blood_in_sputum" and m["span"]
                       and m["state"] != "present" and m["temporal"] == "current"]

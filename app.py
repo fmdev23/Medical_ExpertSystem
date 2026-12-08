@@ -52,7 +52,7 @@ from diagnosis_data import DEMO_LABELS
 from intent_router import emotion_kind, route_turn, side_reply
 from knowledge_base import get_knowledge_status
 from medical_entities import original_annotations, report_entities
-from nlp import (SWALLOWING_PAIN, extract_symptoms_with_context, factual_text, fold_text, format_temperature, split_subject_views,
+from nlp import (DIFFICULTY_SWALLOWING, SWALLOWING_PAIN, extract_symptoms_with_context, factual_text, fold_text, format_temperature, split_subject_views,
                  swallowing_difficulty_state, symptoms_to_vietnamese, visible_symptom_codes)
 from safety import assess_safety, emergency_reply, safety_check_is_current, safety_report
 from storage import Store
@@ -82,7 +82,7 @@ _rates = defaultdict(deque)
 _rate_lock = threading.Lock()
 PENDING_INTERRUPTS = {"pause", "mental_health", "safety_answer", "safety_recheck", "chat", "greeting",
                       "off_topic", "information", "other_report", "resume_emotional", "wellbeing_question",
-                      "swallowing_question", "swallowing_able", "swallowing_recovered", "episode_reference",
+                      "swallowing_question", "swallowing_history", "swallowing_able", "swallowing_recovered", "episode_reference",
                       "context_assessment"}
 
 
@@ -444,7 +444,7 @@ def chat():
                 inference = matched
                 diagnosis = matched["diagnosis"]
             else:
-                inference["needs_age"] = (age_scope(profile) == "unknown" and bool(present) and
+                inference["needs_age"] = (age_scope(profile) == "unknown" and bool(set(present) - {DIFFICULTY_SWALLOWING}) and
                                           conversational_intent in {"assessment", "care"})
                 status = {"unknown": "age_unknown", "minor": "age_ineligible"}.get(age_scope(profile), "insufficient_evidence")
                 diagnosis = {"provider": "knowledge_base", "status": status}
@@ -464,6 +464,13 @@ def chat():
                 reply = f"Mình chưa rõ hiện bạn còn {label} hay đã hết. Bạn xác nhận giúp mình nhé."
                 conv["pending_question"] = {"kind": "clarification", "symptom": symptom,
                                             "text": f"Hiện bạn còn {label} không?"}
+        elif conversational_intent in {"swallowing_question", "swallowing_history", "swallowing_absent",
+                                       "swallowing_resolved"} and not inference.get("priority"):
+            reply = side_reply(conv, message, conversational_intent)
+            if emotion_kind(fold_text(message)):
+                reply = "Mình nghe là chuyện này cũng đang làm bạn lo. " + reply
+            if conv.get("pending_question"):
+                conv["pending_paused"] = conversational_intent
         elif conversational_intent == "resume" and not inference.get("priority"):
             question = conv.get("pending_question")
             conv.pop("pending_paused", None)
@@ -548,7 +555,8 @@ def chat():
     if newly_resolved and present and not (guard["urgent"] or other_flags):
         reply += "\n\nĐã ghi nhận triệu chứng đã hết: " + ", ".join(newly_resolved) + "."
     swallowing = swallowing_difficulty_state(message) if clinical else None
-    if swallowing and swallowing["state"] == "present" and not (guard["urgent"] or other_flags):
+    if (swallowing and swallowing["state"] == "present" and conversational_intent != "swallowing_question"
+            and not (guard["urgent"] or other_flags)):
         swallowing_note = (
             "Về cảm giác khó nuốt hoặc vướng khi nuốt bạn vừa nhắc: bạn thấy đau khi nuốt, "
             "hay thức ăn hoặc nước bị vướng và khó trôi? Nếu thực sự khó nuốt, bạn nên liên hệ "
