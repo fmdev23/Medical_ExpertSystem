@@ -44,6 +44,7 @@ jobs:
           python -B -m scripts.evaluate_phase2_1_1 --suite data/phase2_1_1_regression.jsonl --model disabled --enforce --output artifacts/ci/regression.json
           python -B -m scripts.evaluate_phase2_1_1 --suite data/phase2_1_2_dialogues.jsonl --model disabled --enforce --output artifacts/ci/phase212.json
           python -B -m scripts.evaluate_phase2_1_1 --suite data/phase2_1_2_closure_screenshot.jsonl --model disabled --enforce --output artifacts/ci/closure-screenshot.json
+          python -B -m scripts.evaluate_phase2_1_1 --suite data/phase2_1_2_closure_holdout.jsonl --expect-sha 4e5345bb57a49f51d84d16d31c3250418151b5bfc1b392660db48c72de547c94 --model disabled --enforce --output artifacts/ci/closure-holdout.json
           python -B -m scripts.check_phase2_1_1_restart --suite data/phase2_1_1_regression.jsonl --output artifacts/ci/sqlite-restart.json
           python -B -m scripts.evaluate_phase2_1 --catalogue --output artifacts/ci/catalogue.json
       - name: Upload test evidence
