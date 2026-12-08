@@ -166,6 +166,7 @@ try {
   }
   const browserProcesses = (await cdp.send('SystemInfo.getProcessInfo')).processInfo;
   assert.deepEqual(pageErrors, [], 'Lỗi JavaScript không được bắt');
+  assert.deepEqual(consoleErrors, [], 'Lỗi console trên trang hội thoại');
   await writeFile(out, JSON.stringify({ product, headless: false, blocked_external_requests: blocked,
     dataset_sha256: createHash('sha256').update(bytes).digest('hex'), records, session_controls: sessionControls,
     browser_processes: browserProcesses, page_errors: pageErrors, console_errors: consoleErrors }, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });

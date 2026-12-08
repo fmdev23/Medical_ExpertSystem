@@ -1,2 +1,5 @@
 data/phase2_1_1_*.jsonl text eol=lf
 data/phase2_1_2_dialogues.jsonl text eol=lf
+data/phase2_1_2_followup_holdout.jsonl text eol=lf
+data/phase2_1_2_followup_holdout_final.jsonl text eol=lf
+data/phase2_1_2_followup_replacement.jsonl text eol=lf

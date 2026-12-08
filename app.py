@@ -44,7 +44,7 @@ from conversation import (
     reported_condition_updates, reported_condition_views, short_answer_state, understand_turn, unresolved_conflicts,
 )
 from chatbot import (FIELDS, INFORMATIONAL_INTENTS, assess_case, chat_intent, compose_reply, contextual_assessment,
-                     dialogue_reply, duration_kind, focus_reply, guidance, next_question, remember, reported_definitions, symptom_times,
+                     dialogue_reply, duration_answer, duration_kind, focus_reply, guidance, next_question, remember, reported_definitions, symptom_times,
                      understand_automatic, update_profile)
 from diagnosis import local_model
 from diagnosis_data import DEMO_LABELS
@@ -203,6 +203,7 @@ def chat():
     conv["method"] = "auto"
     conv["turn_count"] += 1
     original_message = message
+    conv.pop("last_side_processing", None)
     self_view, other_reports = split_subject_views(message)
     message = self_view.text
     other_flags = set()
@@ -319,8 +320,13 @@ def chat():
         if primary == "emotional_support":
             conv["focus"] = "mental_health"
         conv["last_dialogue_move"] = move
+        side_processing = {"understanding": {"provider": "offline_intent"},
+                           "diagnosis": {"provider": "not_requested"},
+                           "response_provider": "offline_intent"}
         if (conv.get("processing", {}).get("diagnosis", {}).get("action") == "same_day"):
             reply += "\n\nVới các dấu hiệu thể chất đã ghi nhận, khuyến nghị đi khám trong ngày vẫn áp dụng."
+            side_processing["diagnosis"]["action"] = "same_day"
+        conv["last_side_processing"] = side_processing
         remember(conv, original_message, reply)
         save_session(conv)
         return jsonify(reply=reply, primary_intent=primary, conversation_intent=conversational_intent,
@@ -330,8 +336,7 @@ def chat():
                        unknown=symptoms_to_vietnamese(conv["unknown_symptoms"]), language_entities=other_entities,
                        followup=None, pending_question=conv.get("pending_question"), results=conv.get("last_results", []),
                        reported_conditions=reported_condition_views(conv, definitions),
-                       processing={"understanding":{"provider":"offline_intent"}, "diagnosis":{"provider":"not_requested"},
-                                   "response_provider":"offline_intent"})
+                       processing=side_processing)
     understood = baseline_understood
     conflicts = unresolved_conflicts(message, baseline_understood) if clinical else set()
     if (clinical and not move and not changes and not bowel and not conflicts and not other_flags
@@ -352,22 +357,27 @@ def chat():
             understood = {**understood, **{field: [code for code in understood.get(field, ()) if code not in conflicts]
                                            for field in FIELDS.values()}}
             understood["unknown"].extend(sorted(conflicts))
+        if conversational_intent == "onset_revision":
+            understood["onset_answer"] = duration_answer(message)
         update_profile(conv, message, understood)
         merge_facts(conv, understood)
         if conversational_intent == "onset_context":
-            onset_context = message.strip(" .!?…")
+            onset_context = re.sub(r"^m[ớo]i b[ịi] ", "", message.strip(" .!?…"), flags=re.I)
             conv["facts"][conv["confirmed_symptoms"][0]]["circumstance"] = onset_context
             conv["pending_question"] = prior_question
-        if not codes and prior_question.get("field") in {"duration", "abdominal_duration"}:
-            field = prior_question["field"]
-            candidates = (["abdominal_pain"] if field == "abdominal_duration"
+        if not codes and (onset := understood.get("onset_answer")):
+            candidates = (["abdominal_pain"] if prior_question.get("field") == "abdominal_duration"
                           and "abdominal_pain" in conv["confirmed_symptoms"] else conv["confirmed_symptoms"])
-            if len(candidates) == 1 and (onset := understood.get("onset_answer")):
+            if len(candidates) == 1:
                 fact = conv["facts"][candidates[0]]
                 fact["duration"], onset_context = onset
                 fact["time_kind"] = duration_kind(fact["duration"])
                 if onset_context:
-                    fact["circumstance"] = onset_context
+                    context = fact.get("circumstance")
+                    if not context:
+                        fact["circumstance"] = onset_context
+                    elif onset_context.casefold() not in context.casefold():
+                        fact["circumstance"] = f"{context} · {onset_context}"
         if conv["pending_question"] != prior_question or conv["profile_updates"] or codes or changes:
             conv.pop("pending_paused", None)
         pending_field = (conv.get("pending_question") or {}).get("field", "")
@@ -447,6 +457,7 @@ def chat():
             conv.pop("pending_paused", None)
             conv.pop("last_other_report", None)
             conv["focus"] = "symptoms"
+            conv["symptom_resume_turn"] = conv["turn_count"]
             reply = "Ừ, mình quay lại phần sức khỏe nhé. "
             reply += question["text"] if question else "Bạn muốn bổ sung điều gì?"
         elif conversational_intent == "skip_question" and not inference.get("priority"):
@@ -612,7 +623,7 @@ def case_summary():
                    method=conv.get("method", "dictionary"), turn=conv["turn_count"],
                    results=conv.get("last_results", []), followup=conv.get("pending_question"), reported_conditions=reports,
                    messages=conv.get("messages", []), profile=conv.get("profile", {}),
-                   processing=conv.get("processing",{}),
+                   processing=conv.get("last_side_processing", conv.get("processing", {})),
                    notice="Tóm tắt dữ kiện của phiên, không phải bệnh án hoặc kết luận chẩn đoán.")
 
 

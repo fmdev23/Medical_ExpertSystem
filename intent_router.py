@@ -66,7 +66,8 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
         return "health_information", detail
     if detail == "assessment" and not (has_physical or changes):
         return "health_information", detail
-    hypothetical = not factual_text(text).strip(" .,!?;:")
+    factual = dialogue_phrase(factual_text(text))
+    hypothetical = not factual or bool(re.fullmatch(r"(?:(?:toi|tui|minh|em) )?chi hoi(?: (?:thoi|de biet))?[, ]*", factual))
     if re.match(r"(?:neu|gia su|vi du|chang han)\b", phrase) and not measured_temperature(factual_text(text)):
         if re.search(r"\b(?:do|nhiet do|than nhiet)\b.*\d", phrase) and not has_physical:
             return "health_information", "hypothetical_measurement"
@@ -93,8 +94,16 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
     about_time = duration_answer(text)
     if pending.get("field") in {"duration", "abdominal_duration", "headache_episode"} and about_time and not has_physical:
         return "clarification", "symptoms"
+    active = conv["confirmed_symptoms"]
+    if (about_time and (about_time[1] or phrase.endswith(" van con"))
+            and not has_physical and not changes and len(active) == 1
+            and not conv.get("pending_paused") and conv.get("focus") != "mental_health"):
+        mentioned_at = conv["facts"][active[0]]["turn"]
+        if conv["turn_count"] - mentioned_at <= 4 and conv.get("last_other_report", -1) <= mentioned_at:
+            return "clarification", "onset_revision"
     if (pending.get("field") in {"duration", "abdominal_duration"} and len(conv["confirmed_symptoms"]) == 1
-            and not conv.get("pending_paused") and not has_physical and re.fullmatch(CIRCUMSTANCE, phrase)):
+            and not conv.get("pending_paused") and not has_physical
+            and re.fullmatch(r"(?:moi bi )?" + CIRCUMSTANCE, phrase)):
         return "clarification", "onset_context"
     if pending.get("symptom") and not understood.get("mentions") and codes == {pending["symptom"]}:
         return "clarification", move or "symptoms"
@@ -117,7 +126,9 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
     if conv.get("focus") == "mental_health" and (about_time or re.search(
             r"\b(?:ngu|tran troc|cong viec|gia dinh|ban be|ky thi|chuyen hoc)\b", phrase)):
         return "emotional_support", "mental_health"
-    if codes or understood.get("ambiguous_reference") or SIGN_MENTION.search(phrase):
+    if understood.get("ambiguous_reference"):
+        return "clarification", "clarification"
+    if codes or SIGN_MENTION.search(phrase):
         return "medical_symptom", "symptoms"
     if pending and conv["facts"] and re.search(r"\b(?:ben (?:trai|phai)|hai ben|(?:quanh|qanh) ron|tren ron|duoi ron|"
                                                 r"phut|giay|anh huong|ngu|lam viec|sinh hoat)\b", phrase):

@@ -15,12 +15,19 @@ SELF_HARM = re.compile(
     r"|(?:da|vua|dang) tu lam (?:hai|dau) (?:minh|ban than))\b"
 )
 SIGNS = {
-    "sudden_airway_related_swelling": r"sung (?:moi|luoi|(?:co )?hong)|(?:moi|luoi|co hong) (?:(?:toi|tui|minh|em) )?(?:bi )?sung",
+    "sudden_airway_related_swelling": (
+        r"sung (?:moi|luoi|(?:co )?hong)|(?:moi|luoi|co hong) (?:(?:toi|tui|minh|em) )?"
+        r"(?:(?:dot ngot|bat chot|tu nhien) )?(?:bi )?sung"
+    ),
     "acute_neurological_or_consciousness_sign": (
         r"meo mieng|mieng (?:(?:toi|tui|minh|em) )?(?:tu nhien |dot ngot )?(?:bi )?meo|"
         r"yeu nua nguoi|liet nua nguoi|noi ngong dot ngot|noi kho dot ngot|dot ngot kho noi|bat tinh"
     ),
     "bleeding_or_fainting_sign": r"non (?:ra )?mau|phan den|ngat xiu",
+    "possible_toxic_ingestion": (
+        r"(?:lo (?:uong|nuot)|(?:uong|nuot) (?:nham|phai)) "
+        r"(?:thuoc (?:tru sau|diet co|diet chuot)|nuoc tay rua|hoa chat doc)"
+    ),
 }
 SIGN_MENTION = re.compile(r"\b(?:" + "|".join(SIGNS.values()) + r")\b")
 INFORMATION_CUE = re.compile(r"\b(?:la gi|co nguy hiem khong|trieu chung cua|hoi ve|co lay khong|co phai (?:do|vi))\b")
@@ -28,7 +35,7 @@ SELF_REPORT = re.compile(r"\b(?:toi|tui|minh|em) (?:hien |gio )?(?:dang|vua|bi|t
                          r"\b(?:dau|nguc|mui|moi|luoi|mieng) (?:toi|tui|minh|em)\b")
 RETURN_TO_REPORT = re.compile(
     r"\b(?:vi|do|nhung|ma|con)\s+(?=(?:(?:toi|tui|minh|em) )?(?:dang|vua|hien tai|hien gio|bay gio|"
-    r"ngay luc nay|thuc ra|that ra)\b)"
+    r"gio|ngay luc nay|thuc ra|that ra)\b)"
 )
 
 

@@ -231,7 +231,8 @@ def understand_turn(text, conv, method="dictionary", *, excluded_terms=(), allow
             r"(?:(?:da )?het(?: han| tron)?|da khoi|dut)(?: roi)?", phrase):
         active = [code for code, fact in conv["facts"].items()
                   if fact["turn"] == recent_turn and fact["state"] == "present"]
-        if not other_subject_since and len(active) == 1 and conv["turn_count"] - recent_turn <= 4:
+        if (not other_subject_since and len(active) == len(conv["confirmed_symptoms"]) == 1
+                and conv["turn_count"] - recent_turn <= 4):
             conv["pending_question"] = None
             return {"resolved": active, "intensities": {}}
         if active or other_subject_since or phrase not in {"het roi", "da het", "da khoi", "dut roi"}:
@@ -364,7 +365,8 @@ def record_progress(conv, text):
         return None
     code = active[0]
     fact = conv["facts"][code]
-    if (conv["turn_count"] - fact["turn"] > 5
+    reference_turn = max(fact["turn"], conv.get("symptom_resume_turn", -1))
+    if (conv["turn_count"] - reference_turn > 5
             or conv.get("last_other_report", -1) > fact["turn"]):
         return None
     phrase = dialogue_phrase(text)

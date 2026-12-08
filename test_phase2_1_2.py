@@ -79,3 +79,86 @@ class ConversationReliabilityTests(unittest.TestCase):
         self.assertIn("để trống", response["reply"])
         self.assertNotIn("duration", response["facts"]["headache"])
         self.assertIsNone(response["pending_question"])
+
+    def test_combined_onset_answer_keeps_both_contexts(self):
+        self.send("Tui bị chóng mặt lúc đứng lên.")
+        result = self.send("Mới nãy, đang xếp đồ thì thấy vậy.")
+        fact = result["facts"]["dizziness"]
+        self.assertEqual(fact["duration"], "Mới nãy")
+        self.assertEqual(fact["circumstance"], "lúc đứng lên · đang xếp đồ")
+
+    def test_onset_answer_preserves_relative_offset(self):
+        self.send("Tui bị đau đầu.")
+        result = self.send("Chắc khoảng hai tiếng trước, lúc tôi đang đi bộ.")
+        fact = result["facts"]["headache"]
+        self.assertEqual(fact["duration"], "hai tiếng trước")
+        self.assertEqual(fact["time_kind"], "onset")
+        self.assertEqual(fact["circumstance"], "lúc tôi đang đi bộ")
+
+    def test_activity_first_then_onset_tied_to_an_event(self):
+        self.send("Tui bị đau đầu.")
+        context = self.send("Mới bị lúc đang làm việc.")
+        self.assertEqual(context["facts"]["headache"]["circumstance"], "lúc đang làm việc")
+        self.assertEqual(context["pending_question"]["field"], "duration")
+        result = self.send("Từ lúc thức dậy đến giờ vẫn còn.")
+        self.assertEqual(result["facts"]["headache"]["duration"], "Từ lúc thức dậy đến giờ")
+        self.assertEqual(result["facts"]["headache"]["state"], "present")
+
+    def test_explicit_continuation_can_answer_before_pending_location(self):
+        self.send("Tui đau bụng.")
+        result = self.send("Từ lúc thức dậy đến giờ vẫn còn.")
+        self.assertEqual(result["facts"]["abdominal_pain"]["duration"], "Từ lúc thức dậy đến giờ")
+
+    def test_resume_refreshes_reference_without_expiring_fact_history(self):
+        self.send("Tui bị chóng mặt.")
+        self.send("Từ sáng.")
+        self.send("Buồn quá.")
+        self.send("Cảm ơn bạn.")
+        self.send("Bữa nay trời mưa.")
+        self.send("Thôi quay lại vụ chóng mặt.")
+        result = self.send("Giờ đỡ hơn chút rồi.")
+        self.assertEqual(result["facts"]["dizziness"]["trend"], "improving")
+        self.assertEqual(result["facts"]["dizziness"]["duration"], "Từ sáng")
+
+    def test_recovery_with_two_active_symptoms_needs_a_reference(self):
+        self.send("Tôi bị ho.")
+        previous = self.send("Tôi bị sốt.")["facts"]
+        vague = self.send("Giờ hết rồi.")
+        self.assertEqual(vague["facts"], previous)
+        explicit = self.send("Tui hết sốt rồi.")
+        self.assertEqual(explicit["facts"]["fever"]["state"], "resolved")
+        self.assertEqual(explicit["facts"]["cough"]["state"], "present")
+
+    def test_current_warning_after_hypothetical_clause(self):
+        self.assertFalse(self.send("Nếu tui bị khó thở thì sao?")["urgent"])
+        result = self.send("Nếu tui chỉ ho thì sao, nhưng giờ tui không thở nổi.")
+        self.assertEqual(set(result["facts"]), {"shortness_of_breath"})
+        self.assertIn("severe_breathing_difficulty", result["safety"]["self_flags"])
+        self.assertFalse(result["results"])
+
+    def test_new_recognized_safety_forms_do_not_trigger_for_negation_or_hypothesis(self):
+        self.assertFalse(self.send("Nếu tôi uống nhầm thuốc trừ sâu thì sao?")["urgent"])
+        self.assertFalse(self.send("Tôi chưa uống nhầm thuốc trừ sâu.")["urgent"])
+        result = self.send("Tui vừa uống nhầm thuốc trừ sâu.")
+        self.assertIn("possible_toxic_ingestion", result["safety"]["self_flags"])
+        self.assertFalse(result["results"])
+
+    def test_swelling_after_subject_and_onset_marker(self):
+        result = self.send("Lưỡi tui đột ngột sưng.")
+        self.assertIn("sudden_airway_related_swelling", result["safety"]["self_flags"])
+
+    def test_short_reply_processing_matches_persisted_case(self):
+        self.send("Tui bị ho.")
+        thanks = self.send("Cảm ơn đã nghe tui.")
+        state = self.client.get("/api/case").json
+        self.assertEqual(thanks["processing"], state["processing"])
+        self.assertEqual(state["facts"]["cough"]["state"], "present")
+
+    def test_topic_first_recovery_with_pronoun_without_checkpoint(self):
+        import assertion_model
+
+        with patch.object(assertion_model, "ROOT", Path("unavailable-test-checkpoint")):
+            self.send("Tui bị ho và đau họng.")
+            result = self.send("Đau họng thì tui đã hết rồi.")
+        self.assertEqual(result["facts"]["sore_throat"]["state"], "resolved")
+        self.assertEqual(result["facts"]["cough"]["state"], "present")

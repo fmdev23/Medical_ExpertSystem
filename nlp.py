@@ -664,11 +664,13 @@ _NON_FACTUAL = re.compile(
     r"\b(?:doc|nghe|thay) (?:(?:tren mang|tren bao|trong bai(?: viet)?) )?(?:thay )?"
     r"(?:chu|cum tu|thuat ngu|nguoi ta (?:noi|ke|bao)|thien ha (?:noi|ke)|noi rang)\b"
 )
-_FACTUAL_RETURN = re.compile(r"\b(?:nhung|con|ma) (?=(?:thuc ra|that ra|thuc te|hien tai|hien gio|bay gio|"
+_FACTUAL_RETURN = re.compile(r"\b(?:nhung|con|ma) (?=(?:thuc ra|that ra|thuc te|hien tai|hien gio|bay gio|gio|"
                              r"(?:toi|tui|minh|em) (?:do lai|vua do|dang))\b)")
 _UNVERIFIED_CAUSE = re.compile(r"\b(?:chac|co le|hinh nhu|doan(?: la)?|nghi(?: la)?) do\b")
 UNFINISHED_RECOVERY = re.compile(r"\b(?:chua|khong|chang)(?: (?:he|da))? (?:het|khoi|dut)(?: han)?\b")
-RECOVERY_AFTER_SYMPTOM = re.compile(r"\s+(?:(?:thi|cung) )?(?:da (?:het|khoi|dut)|(?:het|khoi|dut) (?:han|roi))\b")
+RECOVERY_AFTER_SYMPTOM = re.compile(
+    r"\s+(?:(?:thi|cung) )?(?:(?:toi|tui|minh|em) )?(?:da (?:het|khoi|dut)|(?:het|khoi|dut) (?:han|roi))\b"
+)
 
 
 def _mask_quotes(text, *, already_folded=False):
