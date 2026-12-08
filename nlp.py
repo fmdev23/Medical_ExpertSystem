@@ -635,6 +635,10 @@ def symptom_language_candidates(text, known=()):
             r"\bhong (?:rat|com)(?: [^,;.!?]{0,25})? (?:khi|luc|moi lan) (?:nuot|nut)\b", fold_text(text)):
         scores["sore_throat"] += 1
         evidence.setdefault("sore_throat", original_words["hong"])
+    if (swallowing_difficulty_state(text) is not None
+            and not re.search(r"\b(?:hong|dau|rat)\b", fold_text(text))):
+        scores.pop("sore_throat", None)
+        evidence.pop("sore_throat", None)
     minimum = max(0.25, max(scores.values(), default=0) * 0.6)
     ranked = sorted(scores.items(), key=lambda pair: (-pair[1], pair[0]))
     return {code: evidence[code] for code, score in ranked[:8] if score >= minimum}
@@ -678,8 +682,22 @@ SWALLOWING_PAIN = re.compile(
     r"(?:dau|rat)(?: (?:co )?hong)?\b|"
     r"(?:dau|rat) (?:khi|luc) nuot(?: nuoc (?:bot|mieng))?\b)"
 )
+SWALLOWING_INABILITY = re.compile(
+    r"\b(?:"
+    r"(?:khong|chua) (?:the )?nuot(?: (?:nuoc(?: bot| mieng)?|thuc an|com))? (?:duoc|noi|troi)|"
+    r"(?:khong|chua) the nuot(?=\s|$|[,;.!?])|"
+    r"nuot(?: (?:nuoc(?: bot| mieng)?|thuc an|com))? khong (?:duoc|noi|troi)"
+    r")\b"
+)
 SWALLOWING_DIFFICULTY = re.compile(
-    r"\b(?:kho nuot|nuot(?: nuoc (?:bot|mieng))? (?:bi |thay )?(?:vuong|kho))\b"
+    r"\b(?:"
+    r"kho nuot|"
+    r"nuot(?: (?:nuoc(?: bot| mieng)?|thuc an|com))? (?:bi |thay )?(?:vuong|kho)|"
+    r"vuong (?:khi |luc )?nuot(?: (?:nuoc(?: bot| mieng)?|thuc an|com))?|"
+    r"nuot(?: (?:nuoc(?: bot| mieng)?|thuc an|com))? khong (?:duoc|noi|troi)|"
+    r"khong (?:the )?nuot(?: (?:nuoc(?: bot| mieng)?|thuc an|com))? (?:duoc|noi|troi)|"
+    r"(?:khong|chua) the nuot(?=\s|$|[,;.!?])"
+    r")\b"
 )
 
 
@@ -755,12 +773,7 @@ def before_unverified_cause(text):
     return text
 
 
-def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = False, excluded_terms=()) -> Dict:
-    """Extract explicit mentions and use the latest clause for each symptom.
-
-    This deterministic baseline is deliberately conservative about hypothetical
-    statements and other people. It does not infer symptoms from disease names.
-    """
+def _normalize_for_extraction(text: str):
     original = TextView.from_text(text)
     norm = original.sub(r"\s+", " ").sub(r"([,;.!?])", r" \1 ")
     # Keep the body part and sign adjacent in ordinary possessive phrases.
@@ -784,6 +797,62 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
     folded = search_view(dialect_view(norm.sub(r"\bnó\b", "n0").sub(r"\bvã\b", "va_verb")
                                      .sub(MOTHER_SUBJECT, "ma_kin")))
     folded = folded.sub(SHORT_NEGATION, "khong").sub(r"\b(?:khong chi|chang nhung)\s+", "")
+    return norm, folded
+
+
+def swallowing_difficulty_state(text: str, *, allow_other_subject: bool = False):
+    """Return assertion state for dysphagia/inability to swallow without creating a fake symptom code."""
+    norm, folded = _normalize_for_extraction(text)
+    if not allow_other_subject and OTHER_PERSON.search(subject_text(norm.text)):
+        return None
+    mentions = []
+    for view in _assertion_views(folded):
+        clause = view.text
+        if not clause.strip():
+            continue
+        if re.search(r"\b(?:muon hoi|hoi ve|la gi|trieu chung cua|gia su|neu|gia dinh)\b", clause):
+            continue
+        view = next(view.split(r"\b(?:co phai|co the bi|bi (?:benh|binh) gi)\b", maxsplit=1))
+        clause = view.text
+        for match in SWALLOWING_DIFFICULTY.finditer(clause):
+            begin, finish = match.span()
+            prefix = clause[:begin]
+            suffix = clause[finish:]
+            inability = bool(SWALLOWING_INABILITY.search(match[0]))
+            past = _past_mention(prefix, suffix)
+            scope = prefix if inability else prefix + " " + match[0]
+            assertion_prefix = UNFINISHED_RECOVERY.sub("", scope)
+            uncertainty = re.sub(r"\b(?:khong|chang|chua) (?:ro|biet)\s+(?:tai sao|vi sao|nguyen nhan|sao)\b", "", assertion_prefix)
+            question = re.search(r"\bco\s*$", prefix) and re.fullmatch(r"\s+khong(?: (?:ta|vay))?\s*", suffix)
+            state = "present"
+            if question or re.search(r"\b(?:khong ro|chua ro|(?:khong|chua) chac|khong biet|chua biet|chang ro|chang chac|chang biet|co le|hinh nhu)\b", uncertainty):
+                state = "unknown"
+            elif past:
+                state = "unknown"
+            elif (re.search(r"\b(?:da het|het|khong con|da khoi)\b", assertion_prefix)
+                  or (re.search(r"\bkhong\b", assertion_prefix) and re.match(r"\s+nua\b", suffix))
+                  or RECOVERY_AFTER_SYMPTOM.match(suffix)):
+                state = "resolved"
+            elif (not inability and re.search(r"\b(?:khong|chang|chua|no|not|without)\b", uncertainty)) or (
+                    inability and re.search(r"\b(?:khong|chang) (?:phai|he)\b|\bchua he\b", uncertainty)):
+                state = "absent"
+            mentions.append({"state": state, "temporal": "past" if past else "current", "inability": inability})
+    if not mentions:
+        return None
+    latest = mentions[-1]
+    if len(mentions) == 1 and latest["temporal"] == "past" and re.search(
+            r"\b(?:nhung|con) (?:(?:hom )?nay|gio|bay gio) (?:da )?(?:het|khoi)(?: roi)?\s*[.!?]?\s*$", folded.text):
+        latest["state"] = "resolved"
+    return latest
+
+
+def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = False, excluded_terms=()) -> Dict:
+    """Extract explicit mentions and use the latest clause for each symptom.
+
+    This deterministic baseline is deliberately conservative about hypothetical
+    statements and other people. It does not infer symptoms from disease names.
+    """
+    norm, folded = _normalize_for_extraction(text)
     empty = {"confirmed": [], "denied": [], "resolved": [], "unknown": [], "intensities": {}, "mentions": []}
     if not allow_other_subject and OTHER_PERSON.search(subject_text(norm.text)):
         return {**empty, "needs_subject_confirmation": True,
@@ -898,6 +967,8 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                 if re.search(rf"(?<!\w){re.escape(fold_text(modifier))}(?!\w)", window):
                     intensity = factor
                     break
+            if intensity == 1.0 and code == "fever" and key in {"sot nhe", "sot vua"}:
+                intensity = INTENSITY_MODIFIERS["nhẹ" if key == "sot nhe" else "vừa"]
             if code == "shortness_of_breath" and key in {"tho khong noi", "tho khong duoc", "tho khong ra hoi", "khong tho noi", "khong tho duoc"}:
                 intensity = max(intensity, 1.2)
             if re.search(r"\bqua troi\b", suffix):

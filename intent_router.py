@@ -5,8 +5,8 @@ from chatbot import (CIRCUMSTANCE, FIELDS, IMPACT_STATEMENT, INFORMATIONAL_INTEN
                      mentioned_topics, mental_health_concern)
 from conversation import dialogue_phrase
 from medical_entities import find_entities
-from nlp import (SWALLOWING_DIFFICULTY, extract_symptoms_with_context, factual_text, measured_temperature,
-                 symptom_language_candidates, visible_symptom_codes)
+from nlp import (SWALLOWING_DIFFICULTY, extract_symptoms_with_context, factual_text, fold_assertions,
+                 measured_temperature, swallowing_difficulty_state, symptom_language_candidates, visible_symptom_codes)
 from safety import SAFETY_QUESTION, SIGN_MENTION
 from symptom_ranking import clarification_candidate
 
@@ -82,6 +82,7 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
         # A term inside a definition question is evidence of topic, never a patient fact.
         topic = re.split(r"\b(?:là gì|la gi)\b", text, flags=re.I)[0]
         if (mentioned_topics(text) or find_entities(topic) or extract_symptoms_with_context(topic).get("mentions") or
+                SWALLOWING_DIFFICULTY.search(fold_assertions(topic)) or
                 SIGN_MENTION.search(phrase)
                 or re.search(r"\b(?:suc khoe|benh|thuoc|trieu chung|xet nghiem)\b", phrase)):
             return "health_information", "information"
@@ -92,8 +93,16 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
             r"(?:(?:thay|cam thay) )?(?:(?:trong )?nguoi )?(?:khong|hong|chua) (?:duoc )?khoe"
             r"(?: (?:lam|may|chut nao|nom na))?", phrase):
         return "unknown", "wellbeing_question"
-    if not (codes or changes or feeling) and SWALLOWING_DIFFICULTY.search(factual):
-        return "unknown", "swallowing_question"
+    swallowing = swallowing_difficulty_state(text)
+    if swallowing:
+        if swallowing["state"] == "present" and not (codes or changes):
+            return "unknown", "swallowing_question"
+        if not (codes or changes or feeling):
+            if swallowing["state"] == "absent":
+                return "unknown", "swallowing_absent"
+            if swallowing["state"] == "resolved":
+                return "unknown", "swallowing_resolved"
+            return "unknown", "swallowing_question"
     if move == "explanation":
         return ("clarification", move) if (pending or conv["facts"]) else ("unknown", "clarification")
     if move == "reference" and (pending or conv["facts"]):
@@ -179,6 +188,10 @@ def side_reply(conv, text, detail):
         return ("Bạn thấy đau khi nuốt, hay thức ăn hoặc nước bị vướng và khó trôi? Nếu thực sự khó nuốt, bạn nên liên hệ "
                 "cơ sở y tế sớm để được đánh giá. Nếu không nuốt được hoặc khó thở, hãy tìm trợ giúp khẩn cấp.\n\n"
                 "[Nguồn NHS](https://www.nhs.uk/symptoms/swallowing-problems-dysphagia/)")
+    if detail == "swallowing_absent":
+        return "Mình ghi nhận bạn không gặp khó nuốt hoặc vướng khi nuốt. Bạn có thể kể thêm nếu còn khó chịu khác."
+    if detail == "swallowing_resolved":
+        return "Mình ghi nhận trước đây bạn từng khó nuốt nhưng hiện đã hết. Hiện bạn còn khó chịu nào khác không?"
     if detail == "context_assessment":
         return "Bạn muốn mình nhận định về tình trạng sức khỏe hay giải thích chuyện nào vừa nói?"
     if detail == "episode_reference":

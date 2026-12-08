@@ -10,7 +10,7 @@ from conversation import (ACTIVE_REPORTS, FACT_STATE_LABELS, age_scope, conditio
                           dialogue_phrase, record_progress, reported_condition_views, visible_fact_items)
 from knowledge_base import medquad_reference
 from nlp import (
-    SWALLOWING_PAIN, UNFINISHED_RECOVERY, before_unverified_cause, extract_symptoms_with_context, factual_text, fold_text, format_temperature, measured_temperature,
+    SWALLOWING_DIFFICULTY, SWALLOWING_PAIN, UNFINISHED_RECOVERY, before_unverified_cause, extract_symptoms_with_context, factual_text, fold_text, format_temperature, measured_temperature,
     symptom_language_candidates, symptoms_to_vietnamese,
 )
 
@@ -922,6 +922,11 @@ def remember(conv, user, reply):
 
 def information_reply(text):
     phrase = fold_text(text)
+    if SWALLOWING_DIFFICULTY.search(phrase):
+        return ("**Khó nuốt (nuốt vướng):** là cảm giác thức ăn, nước uống hoặc nước bọt bị vướng, nghẹn hoặc khó trôi khi nuốt; "
+                "cần phân biệt với cảm giác đau rát họng khi nuốt. Nếu khó nuốt kéo dài hoặc nặng dần, bạn nên đi khám để tìm nguyên nhân; "
+                "nếu không nuốt được hoặc kèm khó thở, hãy tìm trợ giúp khẩn cấp.\n\n"
+                "[Nguồn NHS](https://www.nhs.uk/symptoms/swallowing-problems-dysphagia/)")
     if re.search(r"\bkho tho\b", phrase):
         return ("Khó thở có nhiều nguyên nhân. Nếu ai đó đang khó thở đến mức không nói thành lời "
                 "hoặc thấy ngực nặng, tức, hãy liên hệ cấp cứu ngay. Bạn đang hỏi để tìm hiểu hay "

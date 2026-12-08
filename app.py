@@ -53,7 +53,7 @@ from intent_router import emotion_kind, route_turn, side_reply
 from knowledge_base import get_knowledge_status
 from medical_entities import original_annotations, report_entities
 from nlp import (extract_symptoms_with_context, factual_text, fold_text, format_temperature, split_subject_views,
-                 symptoms_to_vietnamese, visible_symptom_codes)
+                 swallowing_difficulty_state, symptoms_to_vietnamese, visible_symptom_codes)
 from safety import assess_safety, emergency_reply, safety_check_is_current, safety_report
 from storage import Store
 
@@ -543,6 +543,16 @@ def chat():
             conv.pop("focus", None)
     if newly_resolved and present and not (guard["urgent"] or other_flags):
         reply += "\n\nĐã ghi nhận triệu chứng đã hết: " + ", ".join(newly_resolved) + "."
+    swallowing = swallowing_difficulty_state(message) if clinical else None
+    if swallowing and swallowing["state"] == "present" and not (guard["urgent"] or other_flags):
+        swallowing_note = (
+            "Về cảm giác khó nuốt hoặc vướng khi nuốt bạn vừa nhắc: bạn thấy đau khi nuốt, "
+            "hay thức ăn hoặc nước bị vướng và khó trôi? Nếu thực sự khó nuốt, bạn nên liên hệ "
+            "cơ sở y tế sớm để được đánh giá. Nếu không nuốt được hoặc khó thở, hãy tìm trợ giúp khẩn cấp."
+        )
+        if "https://www.nhs.uk/symptoms/swallowing-problems-dysphagia/" not in reply:
+            swallowing_note += "\n\n[Nguồn NHS](https://www.nhs.uk/symptoms/swallowing-problems-dysphagia/)"
+        reply += "\n\n" + swallowing_note
     if onset_context and not (guard["urgent"] or other_flags):
         reply += f"\n\nMình cũng ghi nhận bối cảnh bạn kể: “{onset_context}”."
     temperature = conv["profile_updates"].get("temperature_c")

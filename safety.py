@@ -28,10 +28,16 @@ SIGNS = {
         r"(?:lo (?:uong|nuot)|(?:uong|nuot) (?:nham|phai)) "
         r"(?:thuoc (?:tru sau|diet co|diet chuot)|nuoc tay rua|hoa chat doc)"
     ),
+    "inability_to_swallow": (
+        r"khong (?:the )?nuot(?: (?:nuoc(?: bot| mieng)?|thuc an|com))? (?:duoc|noi|troi)|"
+        r"(?:khong|chua) the nuot(?=\s|$|[,;.!?])|"
+        r"nuot(?: (?:nuoc(?: bot| mieng)?|thuc an|com))? khong (?:duoc|noi|troi)"
+    ),
+    "choking_or_airway_obstruction": r"nghen tho|hoc di vat|sac (?:thuc an|nuoc|di vat)",
 }
 SIGN_MENTION = re.compile(r"\b(?:" + "|".join(SIGNS.values()) + r")\b")
 INFORMATION_CUE = re.compile(r"\b(?:la gi|co nguy hiem khong|trieu chung cua|hoi ve|co lay khong|co phai (?:do|vi))\b")
-SELF_REPORT = re.compile(r"\b(?:toi|tui|minh|em) (?:hien |gio )?(?:dang|vua|bi|thay|dau|kho tho|ho)\b|"
+SELF_REPORT = re.compile(r"\b(?:toi|tui|minh|em) (?:hien |gio )?(?:dang|vua|bi|thay|dau|kho tho|ho|khong nuot|nuot)\b|"
                          r"\b(?:dau|nguc|mui|moi|luoi|mieng) (?:toi|tui|minh|em)\b")
 RETURN_TO_REPORT = re.compile(
     r"\b(?:vi|do|nhung|ma|con)\s+(?=(?:(?:toi|tui|minh|em) )?(?:dang|vua|hien tai|hien gio|bay gio|"
@@ -70,7 +76,7 @@ def asserted(clause, match):
     # Scope the negative cue to this sign, including a list such as “không X hay Y”.
     prefix = re.split(r"\b(?:roi|van|lai|dot nhien|bat dau|chuyen sang|nhung|thi thay|thi bi)\b", clause[:match.start()])[-1]
     prefix = re.sub(r"\b(?:khong|chua) (?:biet|ro) (?:tai sao|vi sao|nguyen nhan|sao)\b", "", prefix)
-    if re.search(r"\b(?:khong|chua|chang|het|khoi|phu nhan)(?: (?:he|con|co|bi|thay|nghi|dang|dinh|muon|bao gio|dot ngot))*\s*$", prefix):
+    if re.search(r"\b(?:khong|chua|chang|het|khoi|phu nhan)(?: (?:he|phai|con|co|bi|thay|nghi|dang|dinh|muon|bao gio|dot ngot))*\s*$", prefix):
         return False
     if re.search(r"\b(?:khong|chua|het)\b.*\b(?:hay|hoac)\s*$", prefix):
         return False
