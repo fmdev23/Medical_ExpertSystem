@@ -316,12 +316,16 @@ def _merge_fever_levels(conv, updates, mentions, prior_fever, prior_high):
     high_mention = mentions.get("high_fever", {})
     turn = conv["turn_count"]
     fever_is_later = (fever_mention.get("span") or (-1,))[0] > (high_mention.get("span") or (-1,))[0]
+    fever_text = fever_mention.get("match_text", "") + " " + fever_mention.get("context", "")
+    mild_level = bool(re.search(r"\b(?:sot (?:nhe|vua)|chi con sot|bot sot|do sot|giam sot|ha sot)\b", fever_text)
+                      or (fever_mention.get("severity") == "low"))
+    explicit_level_or_recurrence = mild_level or bool(re.search(r"\b(?:lai|tai phat|tro lai)\b", fever_text))
     linked = (prior_fever.get("implied_by") == "high_fever" or
-              ("implied_by" not in prior_fever and prior_fever.get("turn") == prior_high.get("turn")
+              (not prior_fever.get("implied_by") and prior_fever.get("turn") == prior_high.get("turn")
                and prior_fever.get("turn") is not None
                and prior_fever.get("state") == prior_high.get("state") == "present"))
 
-    if high == "present" and (not fever or fever != "present" and not fever_is_later):
+    if high == "present" and (not fever or fever == "absent" or not fever_is_later):
         facts["fever"] = {**facts["high_fever"], "implied_by": "high_fever"}
         conv["intensities"]["fever"] = conv["intensities"]["high_fever"]
     elif fever in {"absent", "resolved", "unknown"} and fever_mention.get("temporal") != "past" and (
@@ -335,12 +339,13 @@ def _merge_fever_levels(conv, updates, mentions, prior_fever, prior_high):
             facts["fever"]["ended_at"] = ended_at
         conv["intensities"].pop("fever", None)
     elif fever == "present" and not fever_mention.get("implied_by"):
-        explicit_level_or_recurrence = re.search(r"\b(?:sot (?:nhe|vua)|lai|tai phat|tro lai)\b",
-                                                 fever_mention.get("match_text", "") + " " + fever_mention.get("context", ""))
         if high is not None or explicit_level_or_recurrence:
-            facts["fever"]["implied_by"] = None
-        if not high and explicit_level_or_recurrence and prior_high.get("state") == "present":
-            facts["high_fever"] = {"state": "unknown", "turn": turn}
+            facts["fever"].pop("implied_by", None)
+        if high == "present" and fever_is_later:
+            facts["high_fever"] = {"state": "resolved" if mild_level else "unknown", "turn": turn}
+            conv["intensities"].pop("high_fever", None)
+        elif not high and explicit_level_or_recurrence and prior_high.get("state") == "present":
+            facts["high_fever"] = {"state": "resolved" if mild_level else "unknown", "turn": turn}
             conv["intensities"].pop("high_fever", None)
 
 
