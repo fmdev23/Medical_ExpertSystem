@@ -258,6 +258,91 @@ class HardeningRegressionTests(unittest.TestCase):
         self.assertNotEqual((more.get("followup") or {}).get("field"), "age")
         self.assertEqual(more["results"], [])
 
+    def test_complete_swallowing_failure_requires_current_asserted_evidence(self):
+        for phrase in ("Tui nuốt cơm không trôi nhưng uống nước được.",
+                       "Tôi đâu có đến mức không nuốt được.",
+                       "Có phải tôi không nuốt được không?",
+                       "Hôm qua không nuốt được, giờ đã nuốt được.",
+                       "Tui khó trôi khi nuốt."):
+            with self.subTest(phrase=phrase):
+                reply = self.fresh_send(phrase)
+                self.assertFalse(reply["urgent"])
+                self.assertEqual(reply["facts"], {})
+                self.assertEqual(reply["results"], [])
+        for phrase in ("Đau họng đến mức không nuốt nước miếng được.",
+                       "Tôi nuốt không được nước bọt.",
+                       "Tôi không nuốt được nước bọt. Nếu giờ đã nuốt được?",
+                       "Tôi không nuốt được hồi sáng, hiện giờ vẫn vậy."):
+            with self.subTest(phrase=phrase):
+                reply = self.fresh_send(phrase)
+                self.assertIn("inability_to_swallow", reply["safety"]["self_flags"])
+                self.assertEqual(reply["results"], [])
+                self.assertIn("inability_to_swallow", self.send("Cho tôi xem lại.")["safety"]["self_flags"])
+
+    def test_swallowing_with_breathing_distress_is_scoped(self):
+        active = self.fresh_send("Tôi khó nuốt và khó thở.")
+        self.assertIn("swallowing_with_breathing_difficulty", active["safety"]["self_flags"])
+        self.assertEqual(active["symptoms"], ["Khó thở"])
+        negative = self.fresh_send("Tôi khó nuốt nhưng không khó thở.")
+        self.assertFalse(negative["urgent"])
+        other = self.fresh_send("Ba tui khó nuốt và khó thở.")
+        self.assertIn("swallowing_with_breathing_difficulty", other["safety"]["other_person_flags"])
+        self.assertFalse(self.case()["urgent"])
+
+    def test_recurrent_or_recovered_water_choking_differs_from_current_obstruction(self):
+        recurrent = self.fresh_send("Tui hay sặc nước khi uống, vẫn thở bình thường.")
+        self.assertFalse(recurrent["urgent"])
+        self.assertIn("cơ sở y tế sớm", recurrent["reply"])
+        recovered = self.fresh_send("Tui mới sặc nước nhưng giờ thở bình thường.")
+        self.assertFalse(recovered["urgent"])
+        acute = self.fresh_send("Tôi bị sặc nước, thở không nổi.")
+        self.assertIn("choking_or_airway_obstruction", acute["safety"]["self_flags"])
+        for phrase in ("Trước lúc ăn tui vẫn thở bình thường, giờ tui mới sặc nước.",
+                       "Tôi bị sặc nước. Nếu giờ thở bình thường thì sao?"):
+            with self.subTest(phrase=phrase):
+                self.assertIn("choking_or_airway_obstruction", self.fresh_send(phrase)["safety"]["self_flags"])
+        foreign_object = self.fresh_send("Tôi đang hóc dị vật.")
+        self.assertIn("choking_or_airway_obstruction", foreign_object["safety"]["self_flags"])
+
+    def test_fever_explicitly_less_severe_preserves_other_facts(self):
+        first = self.fresh_send("Tui ho khan và sốt cao từ tối qua.")
+        self.assertEqual(first["facts"]["high_fever"]["duration"], "từ tối qua")
+        less = self.send("Giờ tôi vẫn sốt nhưng không cao nữa.")
+        self.assertEqual(set(less["symptoms"]), {"Sốt", "Ho"})
+        self.assertEqual(less["resolved"], ["Sốt cao"])
+        self.assertNotEqual(less["facts"]["fever"].get("severity"), "low")
+        self.assertEqual(less["facts"]["cough"]["quality"], "ho khan")
+        conflict = self.fresh_send("Tôi bị sốt cao và sốt nhẹ.")
+        self.assertEqual(conflict["processing"]["diagnosis"]["status"], "conflicting_evidence")
+        self.assertEqual(conflict["pending_question"]["symptom"], "high_fever")
+        self.assertNotIn("Sốt cao", conflict["symptoms"])
+
+    def test_urine_quantity_does_not_become_pain(self):
+        for text in ("Tiểu rất ít, khát và chóng mặt.", "Tieu rat it va chong mat."):
+            with self.subTest(text=text):
+                self.assertNotIn("burning_urination", self.fresh_send(text)["facts"])
+        self.assertEqual(self.fresh_send("Tiểu rát và chóng mặt.")["facts"]["burning_urination"]["state"], "present")
+
+    def test_repeated_swallowing_pain_keeps_the_reply_on_topic(self):
+        self.fresh_send("Tui đang hơi chóng mặt.")
+        self.send("Nuốt nước miếng thấy rát họng.")
+        repeated = self.send("Vẫn đau khi nuốt.")
+        self.assertIn("cơn đau khi nuốt bắt đầu", repeated["reply"])
+        again = self.send("Nuốt nước miếng bị đau.")
+        self.assertIn("nguồn nhs", again["reply"].casefold())
+        self.assertNotIn("cơn đau khi nuốt bắt đầu", again["reply"])
+        self.assertEqual(set(again["symptoms"]), {"Chóng mặt", "Đau họng"})
+        self.assertFalse(again["urgent"])
+
+    def test_assessment_preserves_descriptions_and_uncertainty(self):
+        self.fresh_send("Tui sốt cao với ho khan.")
+        self.send("Đau bụng từng cơn, còn thấy buồn nôn.")
+        assessment = self.send("Giờ tui bị bệnh gì vậy?")
+        for phrase in ("sốt cao", "ho khan", "đau bụng từng cơn", "buồn nôn", "chưa đủ"):
+            self.assertIn(phrase, assessment["reply"].casefold())
+        self.assertEqual(assessment["results"], [])
+        self.assertNotIn("Sốt", assessment["symptoms"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -682,22 +682,25 @@ SWALLOWING_PAIN = re.compile(
     r"(?:dau|rat)(?: (?:co )?hong)?\b|"
     r"(?:dau|rat) (?:khi|luc) nuot(?: nuoc (?:bot|mieng))?\b)"
 )
+_SWALLOW_LIQUID = r"nuoc(?: bot| mieng)?"
+_SWALLOW_SOLID = r"(?:thuc an(?: cung)?|do (?:an|cung)|com|vien thuoc|thuoc)"
+RECURRENT_CHOKING = r"(?:hay|thuong(?: xuyen)?|cu) (?:bi )?sac (?:nuoc|thuc an)"
 SWALLOWING_INABILITY = re.compile(
     r"\b(?:"
-    r"(?:khong|chua) (?:the )?nuot(?: (?:nuoc(?: bot| mieng)?|thuc an|com))? (?:duoc|noi|troi)|"
-    r"(?:khong|chua) the nuot(?=\s|$|[,;.!?])|"
-    r"nuot(?: (?:nuoc(?: bot| mieng)?|thuc an|com))? khong (?:duoc|noi|troi)"
+    rf"(?:khong|chua) (?:the )?nuot(?: {_SWALLOW_LIQUID})? (?:duoc|noi|troi)|"
+    r"(?:khong|chua) the nuot|"
+    rf"nuot(?: {_SWALLOW_LIQUID})? khong (?:duoc|noi|troi)"
     r")\b"
 )
 SWALLOWING_DIFFICULTY = re.compile(
-    r"\b(?:"
-    r"kho nuot|"
-    r"nuot(?: (?:nuoc(?: bot| mieng)?|thuc an|com))? (?:bi |thay )?(?:vuong|kho)|"
-    r"vuong (?:khi |luc )?nuot(?: (?:nuoc(?: bot| mieng)?|thuc an|com))?|"
-    r"nuot(?: (?:nuoc(?: bot| mieng)?|thuc an|com))? khong (?:duoc|noi|troi)|"
-    r"khong (?:the )?nuot(?: (?:nuoc(?: bot| mieng)?|thuc an|com))? (?:duoc|noi|troi)|"
-    r"(?:khong|chua) the nuot(?=\s|$|[,;.!?])"
-    r")\b"
+    rf"\b(?:kho nuot|{RECURRENT_CHOKING}|(?:vuong|kho troi) (?:khi |luc )?nuot|"
+    rf"nuot(?: (?:{_SWALLOW_LIQUID}|{_SWALLOW_SOLID}))? (?:bi |thay )?(?:vuong|kho(?: troi)?|khong (?:duoc|noi|troi))|"
+    rf"(?:khong|chua) (?:the )?nuot {_SWALLOW_SOLID}(?: (?:duoc|noi|troi))?)\b|"
+    + SWALLOWING_INABILITY.pattern
+)
+_SWALLOW_RECOVERY = re.compile(
+    rf"\b(?:(?:bay )?gio|hien (?:gio|tai)|nay) (?:da |lai |van )?nuot (?:duoc|troi)"
+    rf"(?: {_SWALLOW_LIQUID})?(?: roi)?\s*[.!?]?\s*$"
 )
 
 
@@ -730,7 +733,7 @@ def _assertion_views(folded):
     negative = (r"\s*(?:(?:toi|tui|minh|em)\s+)?"
                 r"((?:khong|chang) phai (?:khong|chang|chua)|"
                 r"khong(?: con| co| bi)?|chua(?: ro| biet| chac)?|chang|da het|het|da khoi)\b")
-    boundaries = r"\b(?:nhung|ma|(?:cho|chu)(?=\s+khong\b)|hien tai|hien|bay gio|sau do|(?<!khong )con)\b"
+    boundaries = r"\b(?:nhung|ma|(?:cho|chu)(?=\s+khong\b)|hien tai|hien|bay gio|sau do|(?<!khong )(?<!tung )con)\b"
     for sentence in _factual_views(folded):
         separator = r",|" + boundaries
         if re.search(DISTANT_HISTORY, sentence.text):
@@ -818,10 +821,10 @@ def swallowing_difficulty_state(text: str, *, allow_other_subject: bool = False)
             begin, finish = match.span()
             prefix = clause[:begin]
             suffix = clause[finish:]
-            inability = bool(SWALLOWING_INABILITY.search(match[0]))
+            solid_only = re.search(rf"\b{_SWALLOW_SOLID}\b", match[0]) or re.match(rf"\s+{_SWALLOW_SOLID}\b", suffix)
+            inability = not solid_only and bool(SWALLOWING_INABILITY.fullmatch(match[0]))
             past = _past_mention(prefix, suffix)
-            scope = prefix if inability else prefix + " " + match[0]
-            assertion_prefix = UNFINISHED_RECOVERY.sub("", scope)
+            assertion_prefix = UNFINISHED_RECOVERY.sub("", prefix)
             uncertainty = re.sub(r"\b(?:khong|chang|chua) (?:ro|biet)\s+(?:tai sao|vi sao|nguyen nhan|sao)\b", "", assertion_prefix)
             question = re.search(r"\bco\s*$", prefix) and re.fullmatch(r"\s+khong(?: (?:ta|vay))?\s*", suffix)
             state = "present"
@@ -833,13 +836,20 @@ def swallowing_difficulty_state(text: str, *, allow_other_subject: bool = False)
                   or (re.search(r"\bkhong\b", assertion_prefix) and re.match(r"\s+nua\b", suffix))
                   or RECOVERY_AFTER_SYMPTOM.match(suffix)):
                 state = "resolved"
-            elif (not inability and re.search(r"\b(?:khong|chang|chua|no|not|without)\b", uncertainty)) or (
-                    inability and re.search(r"\b(?:khong|chang) (?:phai|he)\b|\bchua he\b", uncertainty)):
-                state = "absent"
+            elif (re.search(r"\b(?:khong|chang|chua|no|not|without)\b|\bdau co (?:den|toi) muc\b", uncertainty)
+                  or (prefix_span := view.span(0, begin)) and re.search(
+                      r"\bđâu có\b", original_text(text, prefix_span))):
+                state = "unknown" if inability and re.search(r"\b(?:den|toi) muc\b", uncertainty) else "absent"
             mentions.append({"state": state, "temporal": "past" if past else "current", "inability": inability})
     if not mentions:
         return None
     latest = mentions[-1]
+    factual = " ".join(view.text for view in _factual_views(folded)) if latest["inability"] else ""
+    if _SWALLOW_RECOVERY.search(factual):
+        return {**latest, "state": "resolved"}
+    if latest == {"state": "unknown", "temporal": "past", "inability": True} and re.search(
+            r"\b(?:hien (?:gio|tai)|(?:bay )?gio|nay) van (?:vay|the)(?: roi)?\s*[.!?]?\s*$", factual):
+        return {"state": "present", "temporal": "current", "inability": True}
     if len(mentions) == 1 and latest["temporal"] == "past" and re.search(
             r"\b(?:nhung|con) (?:(?:hom )?nay|gio|bay gio) (?:da )?(?:het|khoi)(?: roi)?\s*[.!?]?\s*$", folded.text):
         latest["state"] = "resolved"
@@ -885,6 +895,10 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                 if code == "sore_throat" and key.startswith("hong ") and literal.startswith("hong "):
                     empty["unparsed_complaint"] = True
                     continue  # Bare “hong” can also be the dialectal negation “hông”.
+                if (code == "burning_urination" and key.endswith("tieu rat") and
+                        (literal.endswith("rất") or literal.endswith("rat")
+                         and re.match(r"\s+(?:it|nhieu)\b", clause[match.end():]))):
+                    continue
                 candidates.append((match.start(), match.end(), code, key))
         # Pain descriptions may name the head after a quality/location phrase.
         # Restrict the intervening words so chest/finger pain is not mapped here.
@@ -982,6 +996,11 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                        "confidence": None, "experiencer": "other" if allow_other_subject else "self",
                        "temporal": "past" if past else "current",
                        "severity": "high" if intensity > 1 else "low" if intensity < 1 else "unspecified"}
+            if code == "fever" and state == "present":
+                clause_end = mention["clause_span"]
+                if clause_end and re.match(r"\s*,?\s*(?:nhung|chu|ma) (?:khong|chang) (?:con )?cao nua\b",
+                                           fold_assertions(text[clause_end[1]:])):
+                    mention["level_reduced"] = True
             all_mentions.append(mention)
     # A denied or ended specific sign does not assert that its generic sign is absent or ended.
     specific_spans = [m["span"] for m in all_mentions if m["code"] == "blood_in_sputum" and m["span"]

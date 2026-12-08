@@ -317,7 +317,8 @@ def _merge_fever_levels(conv, updates, mentions, prior_fever, prior_high):
     turn = conv["turn_count"]
     fever_is_later = (fever_mention.get("span") or (-1,))[0] > (high_mention.get("span") or (-1,))[0]
     fever_text = fever_mention.get("match_text", "") + " " + fever_mention.get("context", "")
-    mild_level = bool(re.search(r"\b(?:sot (?:nhe|vua)|chi con sot|bot sot|do sot|giam sot|ha sot)\b", fever_text)
+    mild_level = bool(fever_mention.get("level_reduced")
+                      or re.search(r"\b(?:sot (?:nhe|vua)|chi con sot|bot sot|do sot|giam sot|ha sot)\b", fever_text)
                       or (fever_mention.get("severity") == "low"))
     explicit_level_or_recurrence = mild_level or bool(re.search(r"\b(?:lai|tai phat|tro lai)\b", fever_text))
     linked = (prior_fever.get("implied_by") == "high_fever" or
@@ -377,6 +378,8 @@ def merge_facts(conv, result):
                     item["circumstance"] = mention["circumstance"]
                 if state == "present" and mention.get("frequency"):
                     item["frequency"] = mention["frequency"]
+                if state == "present" and mention.get("quality"):
+                    item["quality"] = mention["quality"]
                 if state == "present" and mention.get("implied_by"):
                     item["implied_by"] = mention["implied_by"]
                 if state == "resolved" and mention.get("ended_at"):
@@ -403,6 +406,8 @@ def unresolved_conflicts(text, understood):
     states = {}
     mentions = sorted((m for m in understood.get("all_mentions", ()) if m.get("span")), key=lambda m: m["span"])
     end = 0
+    previous_fever = None
+    fever_conflict = False
     for item in mentions:
         start, stop = item["span"]
         if item["temporal"] == "current":
@@ -410,8 +415,19 @@ def unresolved_conflicts(text, understood):
             if start >= end and CORRECTION_CUE.search(fold_assertions(text[end:start])):
                 values.clear()
             values.add(item["state"])
+            if item["code"] == "high_fever" or item["code"] == "fever" and item.get("severity") == "low":
+                if previous_fever and item["code"] != previous_fever["code"] and (
+                        item["state"] == previous_fever["state"] == "present"):
+                    joiner = fold_assertions(text[previous_fever["span"][1]:start]).strip()
+                    fever_conflict = bool(re.fullmatch(r"(?:va|hay|hoac)", joiner))
+                else:
+                    fever_conflict = False
+                previous_fever = item
         end = max(end, stop)
-    return {code for code, values in states.items() if {"present", "absent"} <= values}
+    conflicts = {code for code, values in states.items() if {"present", "absent"} <= values}
+    if fever_conflict:
+        conflicts.add("high_fever")
+    return conflicts
 
 
 def record_progress(conv, text):

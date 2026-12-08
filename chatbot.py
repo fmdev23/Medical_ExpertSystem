@@ -11,7 +11,7 @@ from conversation import (ACTIVE_REPORTS, FACT_STATE_LABELS, age_scope, conditio
 from knowledge_base import medquad_reference
 from nlp import (
     SWALLOWING_DIFFICULTY, SWALLOWING_PAIN, UNFINISHED_RECOVERY, before_unverified_cause, extract_symptoms_with_context, factual_text, fold_text, format_temperature, measured_temperature,
-    symptom_language_candidates, symptoms_to_vietnamese,
+    symptom_language_candidates, symptoms_to_vietnamese, visible_symptom_codes,
 )
 
 FIELDS={"present":"confirmed","absent":"denied","resolved":"resolved","unknown":"unknown"}
@@ -625,7 +625,7 @@ def update_profile(conv, text, understood=None):
     times = {}
     for mention in mentions:
         code = mention["code"]
-        shared = {m["code"] for m in mentions if m["clause_span"] == mention["clause_span"]}
+        shared = {m.get("implied_by", m["code"]) for m in mentions if m["clause_span"] == mention["clause_span"]}
         if len(shared) == 1:
             clause = before_unverified_cause(scoped[code])
             duration = detail_duration(clause)
@@ -646,8 +646,13 @@ def update_profile(conv, text, understood=None):
                 times[code] = mention["duration"] = duration
                 mention["time_kind"] = duration_kind(duration)
             if frequency := re.search(
-                    r"\b(?:\d+|một|hai|ba|bốn|mot|bon) lần (?:mỗi|moi) (?:ngày|ngay|tuần|tuan)\b", clause, re.I):
+                    r"\b(?:(?:\d+|một|hai|ba|bốn|mot|bon) lần (?:mỗi|moi) (?:ngày|ngay|tuần|tuan)|"
+                    r"t[ừu]ng c[ơo]n)\b", clause, re.I):
                 mention["frequency"] = frequency[0]
+        if code == "cough" and re.search(r"\bho khan\b", mention.get("match_text", "")):
+            mention["quality"] = "ho khan"
+        elif code == "cough" and re.search(r"\b(?:co )?(?:dom|dam)\b", mention.get("match_text", "")):
+            mention["quality"] = "ho có đờm"
     # Giữ ô thời gian cũ cho câu đáp riêng hoặc khi chỉ có một mốc rõ trong lượt.
     if times:
         duration = next(iter(times.values())) if len(set(times.values())) == 1 else None
@@ -924,7 +929,7 @@ def information_reply(text):
     phrase = fold_text(text)
     if SWALLOWING_DIFFICULTY.search(phrase):
         return ("**Khó nuốt (nuốt vướng):** là cảm giác thức ăn, nước uống hoặc nước bọt bị vướng, nghẹn hoặc khó trôi khi nuốt; "
-                "cần phân biệt với cảm giác đau rát họng khi nuốt. Nếu khó nuốt kéo dài hoặc nặng dần, bạn nên đi khám để tìm nguyên nhân; "
+                "cần phân biệt với cảm giác đau rát họng khi nuốt. Nếu đang gặp khó nuốt, bạn nên liên hệ cơ sở y tế sớm để được đánh giá. "
                 "nếu không nuốt được hoặc kèm khó thở, hãy tìm trợ giúp khẩn cấp.\n\n"
                 "[Nguồn NHS](https://www.nhs.uk/symptoms/swallowing-problems-dysphagia/)")
     if re.search(r"\bkho tho\b", phrase):
@@ -947,6 +952,15 @@ def information_reply(text):
             reply += f" · [MedlinePlus]({url})"
         replies.append(reply)
     return "\n\n".join(replies)
+
+
+def swallowing_pain_reply(conv):
+    acknowledgement = "Mình vẫn ghi nhận đau họng khi nuốt."
+    previous = next((m["content"] for m in reversed(conv["messages"]) if m["role"] == "bot"), "")
+    if not conv["facts"]["sore_throat"].get("duration") and not previous.startswith(acknowledgement):
+        return acknowledgement + " Nếu nhớ, bạn kể thêm cơn đau khi nuốt bắt đầu lúc nào và đang ảnh hưởng việc ăn uống ra sao."
+    topic = next(topic for topic in guidance() if topic["id"] == "pharyngitis")
+    return f"{acknowledgement} {topic['seek']}\n\n[Nguồn NHS]({topic['url']})"
 
 
 def sourced_reply(conv, inference, rule, intent, text):
@@ -1081,7 +1095,7 @@ def symptom_times(conv):
     """Dùng chung mốc có thể gắn vào dấu hiệu trong cả hai kiểu tóm tắt."""
     lines = []
     for code, fact in visible_fact_items(conv):
-        if any(key in fact for key in ("duration", "circumstance", "ended_at", "frequency", "trend", "recurrence")):
+        if any(key in fact for key in ("duration", "circumstance", "ended_at", "frequency", "quality", "trend", "recurrence")):
             sign = symptoms_to_vietnamese([code])[0].lower()
             if fact.get("duration"):
                 lines.append(f"Thời gian {sign} — {fact['duration']}")
@@ -1089,6 +1103,8 @@ def symptom_times(conv):
                 lines.append(f"Bối cảnh {sign} — {fact['circumstance']}")
             if fact.get("frequency"):
                 lines.append(f"Tần suất {sign} — {fact['frequency']}")
+            if fact.get("quality"):
+                lines.append(f"Đặc điểm {sign} — {fact['quality']}")
             if fact.get("prior_episode") and fact.get("recurrence"):
                 lines.append(f"Lần trước có {sign} — {fact['prior_episode']}. Xuất hiện lại — {fact['recurrence']}.")
             if fact.get("ended_at"):
@@ -1131,17 +1147,23 @@ def _assessment_reply(conv, inference, intent, text, *, added_signs=()):
         temperature = format_temperature(conv["profile"]["temperature_c"])
         return (f"**Nhiệt độ đã báo: {temperature}.** Nếu đây là số đo hiện tại, hãy liên hệ cơ sở y tế ngay để được đánh giá.\n\n"
                 "[Nguồn MedlinePlus](https://medlineplus.gov/ency/article/003090.htm)")
+    present = conv["confirmed_symptoms"]
+    labels = []
+    for code in visible_symptom_codes(present):
+        fact = conv["facts"].get(code, {}) if intent == "assessment" else {}
+        label = (fact.get("quality") or "").capitalize() or symptoms_to_vietnamese([code])[0]
+        if fold_text(fact.get("frequency") or "") == "tung con":
+            label += " từng cơn"
+        labels.append(label)
+    display = ", ".join(labels)
     if inference.get("referral_sources"):
         context = ""
         if intent == "assessment":
-            names = ", ".join(symptoms_to_vietnamese(conv["confirmed_symptoms"]))
-            context = (f"Mình đang ghi nhận {names}. " if names else "") + (
+            context = (f"Mình đang ghi nhận {display}. " if display else "") + (
                 "Các dấu hiệu này chưa đủ để xác định bệnh từ hội thoại. Cần đánh giá trực tiếp để làm rõ nguyên nhân.\n\n")
         return (context + "Với các dấu hiệu đã kể, bạn nên liên hệ cơ sở y tế để được khám trong ngày. "
                 "Bạn có thể mang theo phần tóm tắt của phiên này.\n\n[Hướng dẫn tham khảo]("
                 + inference["referral_sources"][0] + ")")
-    present=conv["confirmed_symptoms"]
-    display=", ".join(symptoms_to_vietnamese(present))
     profile=conv.get("profile",{})
     if intent == "assessment" and not inference["results"] and _reported_fever_with_throat_pain(conv):
         topic = next(topic for topic in guidance() if topic["id"] == "pharyngitis")
@@ -1156,6 +1178,8 @@ def _assessment_reply(conv, inference, intent, text, *, added_signs=()):
         return recorded + "Phạm vi hiện tại là người trưởng thành. Bạn hãy trao đổi với nhân viên y tế nhi khoa về tình trạng này."
     if inference.get("needs_age") and intent in {"assessment", "care"}:
         recorded = f"Mình đã ghi nhận {display}. " if display else ""
+        if intent == "assessment":
+            recorded += "Dữ kiện hiện có chưa đủ để xác định bệnh. "
         if profile.get("age_unavailable"):
             return recorded + "Ở lượt này mình chỉ có thể trao đổi trong phạm vi thông tin sức khỏe chung."
         if (conv.get("pending_question") or {}).get("field") == "age":
@@ -1180,7 +1204,7 @@ def _assessment_reply(conv, inference, intent, text, *, added_signs=()):
     new = [code for code in present if conv["facts"][code]["turn"] == conv["turn_count"]]
     incremental = intent == "symptoms" and added_signs and set(present) - set(added_signs)
     displayed = present if intent == "assessment" else (added_signs if incremental else new or present)
-    labels = ", ".join(symptoms_to_vietnamese(displayed))
+    labels = display if intent == "assessment" else ", ".join(symptoms_to_vietnamese(displayed))
     duration = conv["facts"][displayed[0]].get("duration") if len(displayed) == 1 and intent != "assessment" else None
     acknowledgement = "Mình ghi nhận thêm " if incremental else "Mình ghi nhận "
     lines = [acknowledgement + "**" + labels + "**" + (" trong khoảng " + duration if duration else "") + "."]

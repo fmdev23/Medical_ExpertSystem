@@ -46,13 +46,13 @@ from conversation import (
 )
 from chatbot import (FIELDS, INFORMATIONAL_INTENTS, assess_case, chat_intent, compose_reply, contextual_assessment,
                      dialogue_reply, duration_answer, duration_kind, episode_answer, focus_reply, guidance, next_question, remember, reported_definitions, symptom_times,
-                     temperature_needed, understand_automatic, update_profile)
+                     swallowing_pain_reply, temperature_needed, understand_automatic, update_profile)
 from diagnosis import local_model
 from diagnosis_data import DEMO_LABELS
 from intent_router import emotion_kind, route_turn, side_reply
 from knowledge_base import get_knowledge_status
 from medical_entities import original_annotations, report_entities
-from nlp import (extract_symptoms_with_context, factual_text, fold_text, format_temperature, split_subject_views,
+from nlp import (SWALLOWING_PAIN, extract_symptoms_with_context, factual_text, fold_text, format_temperature, split_subject_views,
                  swallowing_difficulty_state, symptoms_to_vietnamese, visible_symptom_codes)
 from safety import assess_safety, emergency_reply, safety_check_is_current, safety_report
 from storage import Store
@@ -82,7 +82,8 @@ _rates = defaultdict(deque)
 _rate_lock = threading.Lock()
 PENDING_INTERRUPTS = {"pause", "mental_health", "safety_answer", "safety_recheck", "chat", "greeting",
                       "off_topic", "information", "other_report", "resume_emotional", "wellbeing_question",
-                      "swallowing_question", "episode_reference", "context_assessment"}
+                      "swallowing_question", "swallowing_able", "swallowing_recovered", "episode_reference",
+                      "context_assessment"}
 
 
 def get_store():
@@ -529,8 +530,11 @@ def chat():
             if repeated_onset and not inference.get("priority"):
                 reply = "Mình đã ghi thời gian bạn vừa nhắc. Bạn có thể kể thêm điều mới thấy khó chịu."
             elif repeated and not inference.get("priority") and not inference["results"]:
-                labels = ", ".join(symptoms_to_vietnamese([code for code in present if code in codes]))
-                reply = f"Mình vẫn ghi nhận {labels.lower()}. Bạn có thể kể thêm nếu có thay đổi."
+                if codes == {"sore_throat"} and SWALLOWING_PAIN.search(fold_text(message)):
+                    reply = swallowing_pain_reply(conv)
+                else:
+                    labels = ", ".join(symptoms_to_vietnamese([code for code in present if code in codes]))
+                    reply = f"Mình vẫn ghi nhận {labels.lower()}. Bạn có thể kể thêm nếu có thay đổi."
             elif understood.get("onset_answer") and not inference.get("priority") and not inference["results"]:
                 reply = f"Mình ghi nhận mốc thời gian bạn kể là “{understood['onset_answer'][0]}”."
             if primary == "medical_symptom" and emotion_kind(fold_text(message)):

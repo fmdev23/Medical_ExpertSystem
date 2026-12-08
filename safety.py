@@ -2,7 +2,8 @@
 import re
 import unicodedata
 from conversation import short_answer_state
-from nlp import DISTANT_HISTORY, assertion_clauses, fold_assertions
+from nlp import (DISTANT_HISTORY, RECURRENT_CHOKING, SWALLOWING_INABILITY, assertion_clauses, extract_symptoms_with_context,
+                 fold_assertions, swallowing_difficulty_state)
 from nlp_text import TextView, dialect_view, search_view
 
 
@@ -28,20 +29,18 @@ SIGNS = {
         r"(?:lo (?:uong|nuot)|(?:uong|nuot) (?:nham|phai)) "
         r"(?:thuoc (?:tru sau|diet co|diet chuot)|nuoc tay rua|hoa chat doc)"
     ),
-    "inability_to_swallow": (
-        r"khong (?:the )?nuot(?: (?:nuoc(?: bot| mieng)?|thuc an|com))? (?:duoc|noi|troi)|"
-        r"(?:khong|chua) the nuot(?=\s|$|[,;.!?])|"
-        r"nuot(?: (?:nuoc(?: bot| mieng)?|thuc an|com))? khong (?:duoc|noi|troi)"
-    ),
     "choking_or_airway_obstruction": r"nghen tho|hoc di vat|sac (?:thuc an|nuoc|di vat)",
 }
-SIGN_MENTION = re.compile(r"\b(?:" + "|".join(SIGNS.values()) + r")\b")
+SIGN_MENTION = re.compile(r"\b(?:" + "|".join(SIGNS.values()) + r")\b|" + SWALLOWING_INABILITY.pattern)
 INFORMATION_CUE = re.compile(r"\b(?:la gi|co nguy hiem khong|trieu chung cua|hoi ve|co lay khong|co phai (?:do|vi))\b")
 SELF_REPORT = re.compile(r"\b(?:toi|tui|minh|em) (?:hien |gio )?(?:dang|vua|bi|thay|dau|kho tho|ho|khong nuot|nuot)\b|"
                          r"\b(?:dau|nguc|mui|moi|luoi|mieng) (?:toi|tui|minh|em)\b")
 RETURN_TO_REPORT = re.compile(
     r"\b(?:vi|do|nhung|ma|con)\s+(?=(?:(?:toi|tui|minh|em) )?(?:dang|vua|hien tai|hien gio|bay gio|"
     r"gio|ngay luc nay|thuc ra|that ra)\b)"
+)
+NORMAL_BREATHING = re.compile(
+    r"(?:^\s*|\b(?:gio|hien (?:gio|tai)|van) )(?:da |van |lai )?tho binh thuong\b"
 )
 
 
@@ -94,12 +93,18 @@ def assess_safety(text, conv):
         flags.append("chest_pain_with_breathing_difficulty")
     if "blood_in_sputum" in present:
         flags.append("blood_in_sputum")
+    swallowing = swallowing_difficulty_state(text, allow_other_subject=True)
+    if swallowing and swallowing["state"] == "present" and swallowing["temporal"] == "current":
+        if swallowing["inability"]:
+            flags.append("inability_to_swallow")
+        elif "shortness_of_breath" in extract_symptoms_with_context(text, allow_other_subject=True)["confirmed"]:
+            flags.append("swallowing_with_breathing_difficulty")
     # Preserve the accented distinction between fainting (ngất) and congestion (ngạt).
     normalized = re.sub(r"\bngất\b(?!\s+xỉu)", "ngất xỉu", unicodedata.normalize("NFC", text), flags=re.I)
     folded = fold_assertions(normalized, preserve_kinship=True)
-    clauses = (part for segment in assertion_clauses(folded) for part in re.split(
-        r"\broi\s+(?=(?:toi|tui|minh|em|dot ngot|bat chot|thay|bi|bat dau|dau|nguc|non)\b)", segment))
-    for clause in clauses:
+    clauses = [part for segment in assertion_clauses(folded) for part in re.split(
+        r"\broi\s+(?=(?:toi|tui|minh|em|dot ngot|bat chot|thay|bi|bat dau|dau|nguc|non)\b)", segment)]
+    for index, clause in enumerate(clauses):
         if re.search(r"\b(neu|gia su|muon hoi|hoi ve|la gi)\b",clause):
             continue
         if any(asserted(clause, m) and not re.search(r"\bcuoi\s*$", clause[:m.start()])
@@ -119,7 +124,14 @@ def assess_safety(text, conv):
         for flag, pattern in SIGNS.items():
             if flag == "sudden_airway_related_swelling" and not sudden:
                 continue
-            if any(asserted(clause, m) for m in re.finditer(r"\b(?:" + pattern + r")\b", clause)):
+            matches = re.finditer(r"\b(?:" + pattern + r")\b", clause)
+            if flag == "choking_or_airway_obstruction" and "shortness_of_breath" not in present:
+                # A recurrent cough on swallowing or a recovered episode is not proof of current obstruction.
+                recurrent = re.search(r"\b" + RECURRENT_CHOKING + r"\b", clause)
+                later_normal = any(NORMAL_BREATHING.search(part) for part in clauses[index + 1:])
+                matches = (match for match in matches if match[0] not in {"sac nuoc", "sac thuc an"}
+                           or not (recurrent or later_normal or NORMAL_BREATHING.search(clause[match.end():])))
+            if any(asserted(clause, m) for m in matches):
                 flags.append(flag)
     if safety_check_is_current(conv) and short_answer_state(text) == "confirmed":
         flags.append("self_harm_risk")

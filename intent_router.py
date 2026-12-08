@@ -99,9 +99,9 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
             return "unknown", "swallowing_question"
         if not (codes or changes or feeling):
             if swallowing["state"] == "absent":
-                return "unknown", "swallowing_absent"
+                return "unknown", "swallowing_able" if swallowing["inability"] else "swallowing_absent"
             if swallowing["state"] == "resolved":
-                return "unknown", "swallowing_resolved"
+                return "unknown", "swallowing_recovered" if swallowing["inability"] else "swallowing_resolved"
             return "unknown", "swallowing_question"
     if move == "explanation":
         return ("clarification", move) if (pending or conv["facts"]) else ("unknown", "clarification")
@@ -190,6 +190,8 @@ def side_reply(conv, text, detail):
                 "[Nguồn NHS](https://www.nhs.uk/symptoms/swallowing-problems-dysphagia/)")
     if detail == "swallowing_absent":
         return "Mình ghi nhận bạn không gặp khó nuốt hoặc vướng khi nuốt. Bạn có thể kể thêm nếu còn khó chịu khác."
+    if detail in {"swallowing_able", "swallowing_recovered"}:
+        return "Mình ghi nhận bạn vẫn nuốt được. Hiện bạn còn thấy đau hoặc vướng khi nuốt không?"
     if detail == "swallowing_resolved":
         return "Mình ghi nhận trước đây bạn từng khó nuốt nhưng hiện đã hết. Hiện bạn còn khó chịu nào khác không?"
     if detail == "context_assessment":
