@@ -1,0 +1,10 @@
+{
+  "phase3_dialogue_turns.jsonl": {
+    "dataset": "43d21750b96f54dfffa03d9bc05522e3192a5838aceb459d57c484f64bcfafaf",
+    "holdout": "9463e151787d9886aa5a8aadd49c7b07653227eb66a57d92a2a9b173d5f986b7"
+  },
+  "phase3_followup_turns.jsonl": {
+    "dataset": "d80c7057025990e741ece4ba99973c30fa2f2a02500353d746beb5a6134196aa",
+    "holdout": null
+  }
+}

@@ -150,7 +150,7 @@ async function sendMessage(){
     if(data.type==='meta'){
       updateFacts(data);updateProcessing(data.processing);
       safetyActive=updateSafety(data);
-      if(!safetyActive)updateFollowup('pending_question' in data ? data.pending_question : data.followup);
+      if(!safetyActive)updateFollowup('pending_question' in data ? data.pending_question : data.followup,data.dialogue);
     }
     if(data.type==='text'){appendMessage('bot',data.content);loading(false);}
     if(data.type==='done'&&!safetyActive)updateResults(data.results||[]);
@@ -180,7 +180,7 @@ async function sendMessage(){
       const urgent=updateSafety(data);
       if(data.reply)appendMessage('bot',data.reply);
       if(data.intent!=='greeting'&&data.intent!=='help'){
-        updateFacts(data);if(!urgent)updateFollowup(data.pending_question??data.followup??null);
+        updateFacts(data);if(!urgent)updateFollowup(data.pending_question??data.followup??null,data.dialogue);
       }
       if(!urgent)updateResults(data.results||[]);
     }
@@ -206,7 +206,8 @@ async function requestJSON(url,data,headers={}){
 byId('sidebarOverlay').addEventListener('click',()=>closeSidebar(true));
 document.addEventListener('keydown',event=>{if(event.key==='Escape'&&sidebarOpen)closeSidebar(true);});
 byId('welcome-time').textContent=formatTime();
-function updateFollowup(question){
+function updateFollowup(question,dialogue){
+  if(dialogue?.pending_paused)question=null;
   byId('followupPanel').hidden=question?.kind!=='differential';
   byId('followupText').textContent=question?.text||'';
   byId('followupReason').textContent=question?.reason||'';
@@ -217,7 +218,7 @@ async function restoreCase(){
   try{
     const data=await requestJSON('/api/case');if(version!==requestVersion||resetting)return;
     updateFacts(data);updateProcessing(data.processing);
-    if(!updateSafety(data)){updateResults(data.results||[]);updateFollowup(data.followup);}
+    if(!updateSafety(data)){updateResults(data.results||[]);updateFollowup(data.followup,data.dialogue);}
     setStatus(lastStatus);
     if(data.messages?.length){byId('messages').replaceChildren();for(const message of data.messages)appendMessage(message.role==='user'?'user':'bot',message.content);}
     if(data.urgent)appendMessage('bot','Phiên trước có cảnh báo cần ưu tiên đánh giá y tế. Nếu dấu hiệu vẫn đang xảy ra, không chờ kết quả đối chiếu của ứng dụng.');

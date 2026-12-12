@@ -814,7 +814,10 @@ def swallowing_difficulty_state(text: str, *, allow_other_subject: bool = False)
     if not allow_other_subject and OTHER_PERSON.search(subject_text(norm.text)):
         return None
     mentions = _swallowing_mentions(text, folded)
-    return mentions[-1] if mentions else None
+    if not mentions:
+        return None
+    return next((item for item in reversed(mentions) if item["temporal"] == "current" and not item["question"]),
+                mentions[-1])
 
 
 def _swallowing_mentions(text, folded):

@@ -24,14 +24,15 @@ const configuration = (await (await fetch(base + '/api/providers/status')).json(
 assert.equal(configuration.provider, 'disabled');
 assert.equal(configuration.cloud_chat, false);
 const { chromium } = createRequire(import.meta.url)(process.env.YAI_PLAYWRIGHT_PATH || 'playwright');
-const browser = await chromium.launch({ executablePath: installedChrome(), headless: false });
+const headless = process.env.YAI_BROWSER_HEADLESS === '1';
+const browser = await chromium.launch({ executablePath: installedChrome(), headless });
 const records = [];
 const pageErrors = [];
 const consoleErrors = [];
 let blocked = 0;
 let sessionControls;
 const evidence = new Set(['P202', 'P212', 'P225', 'P233', 'P212-USER', 'C212-SCREEN', 'H2121-A', 'H2121-B', 'H2121-D',
-  'dev-life', 'dev-pause', 'hold-resolve']);
+  'dev-life', 'dev-pause', 'hold-resolve', 'fu-detour']);
 await mkdir(dir, { recursive: true });
 const cdp = await browser.newBrowserCDPSession();
 const { product } = await cdp.send('Browser.getVersion');
@@ -53,7 +54,7 @@ try {
         if (message.type() === 'error') consoleErrors.push({ id: scenario.id, text: message.text() });
       });
       assert.equal((await openSession(page, base)).turn, 0);
-      if (scenario.id === 'P212-USER') {
+      if (scenario.id === 'P212-USER' || scenario.id === 'fu-detour') {
         const input = page.locator('#userInput');
         await input.fill('Một dòng');
         await input.press('Shift+Enter');
@@ -62,14 +63,36 @@ try {
         await input.fill('');
       }
       for (const [index, row] of scenario.turns.entries()) {
+        let loading;
+        if (row.check_loading) {
+          let finishLoadingCheck, failLoadingCheck;
+          loading = new Promise((resolve, reject) => {
+            finishLoadingCheck = resolve;
+            failLoadingCheck = reject;
+          });
+          await page.route(base + '/api/chat', async route => {
+            try {
+              await page.waitForFunction(() => document.getElementById('sendBtn').disabled &&
+                document.getElementById('aiLoadingCard').classList.contains('visible'));
+              await route.continue();
+              finishLoadingCheck(true);
+            } catch (error) {
+              failLoadingCheck(error);
+              await route.abort();
+            }
+          }, { times: 1 });
+        }
         const start = performance.now();
-        const entry = await submit(page, base, row.text, index);
+        const [entry, loadingChecked] = await Promise.all([submit(page, base, row.text, index), loading]);
         const ms = performance.now() - start;
         const saved = await page.evaluate(() => requestJSON('/api/case'));
         const { facts, profile, followup, urgent } = saved;
         assert.deepEqual(entry.meta.facts, facts, 'Trạng thái SSE/JSON và SQLite');
         assert.deepEqual(entry.results, saved.results, 'Nhận định SSE/JSON và SQLite');
         assert.deepEqual(entry.meta.pending_question ?? null, followup, 'Pending SSE/JSON và SQLite');
+        assert.deepEqual(entry.meta.dialogue ?? null, saved.dialogue ?? null, 'Hành động và trạng thái tạm dừng');
+        const showFollowup = !entry.meta.urgent && !saved.dialogue?.pending_paused && followup?.kind === 'differential';
+        assert.equal(await page.locator('#followupPanel').isVisible(), showFollowup, 'Hiển thị câu hỏi đang hoạt động');
         const screen = await view(page);
         assert.deepEqual(screen.messages, scenario.turns.slice(0, index + 1).map(turn => turn.text));
         assert.deepEqual(screen.results, saved.results.map(result => result.name_vi));
@@ -83,6 +106,16 @@ try {
           saved: releaseSuite ? saved : { facts, profile, followup, urgent }, transport: entry.transport, ms };
         if (releaseSuite) {
           observation.ui = { consistent: true, status: screen.status };
+          if (loadingChecked) observation.ui.loading_checked = true;
+          if (row.browser_reload) {
+            const restored = await openSession(page, base, true);
+            await page.waitForFunction(count => document.querySelectorAll('#messages .user-bubble').length === count, index + 1);
+            assert.deepEqual(restored, saved, 'Khôi phục hồ sơ sau khi tạm dừng');
+            assert.deepEqual(await view(page), screen);
+            assert.equal(await page.locator('#followupPanel').isVisible(), showFollowup);
+            observation.ui.reloaded = true;
+            await page.screenshot({ path: join(dir, scenario.id + '-restored.png') });
+          }
           if (entry.meta.urgent) {
             assert.deepEqual(saved.safety, entry.meta.safety, 'Cờ theo chủ thể nhất quán');
             const other = saved.safety.other_person_flags.length > 0;
@@ -114,7 +147,7 @@ try {
       if (scenario.id === 'C212-SCREEN') {
         sessionControls = await checkSessionControls(page, base, await view(page), dir);
       }
-      if (scenario.id === 'P233') {
+      if (scenario.id === 'P233' || scenario.id === 'fu-detour') {
         const secondPage = await context.newPage();
         assert.equal((await openSession(secondPage, base)).turn, 0);
         const second = await submit(secondPage, base, 'Tui ho ra máu.', 0);
@@ -175,9 +208,10 @@ try {
   const browserProcesses = (await cdp.send('SystemInfo.getProcessInfo')).processInfo;
   assert.deepEqual(pageErrors, [], 'Lỗi JavaScript không được bắt');
   assert.deepEqual(consoleErrors, [], 'Lỗi console trên trang hội thoại');
-  await writeFile(out, JSON.stringify({ product, headless: false, blocked_external_requests: blocked,
+  await writeFile(out, JSON.stringify({ product, headless, blocked_external_requests: blocked,
     dataset_sha256: createHash('sha256').update(bytes).digest('hex'), records, session_controls: sessionControls,
-    browser_processes: browserProcesses, page_errors: pageErrors, console_errors: consoleErrors }, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
+    browser_processes: browserProcesses, page_errors: pageErrors, console_errors: consoleErrors,
+    disease_model: status.disease_model, chat_provider: configuration.provider }, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' });
   console.log(product + ' | ' + scenarios.length + ' phiên | ' + records.length + ' lượt đã gửi qua UI');
 } finally {
   await browser.close();

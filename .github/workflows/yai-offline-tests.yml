@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      chrome:
+        description: Run the real Chrome conversation checks
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -47,6 +52,7 @@ jobs:
           python -B -m scripts.evaluate_phase2_1_1 --suite data/phase2_1_2_closure_holdout.jsonl --expect-sha 4e5345bb57a49f51d84d16d31c3250418151b5bfc1b392660db48c72de547c94 --model disabled --enforce --output artifacts/ci/closure-holdout.json
           python -B -m scripts.evaluate_phase2_1_1 --suite data/phase2_1_2_1_hardening_phase3.jsonl --model disabled --enforce --output artifacts/ci/hardening.json
           python -B -m scripts.evaluate_phase3 --enforce --output artifacts/ci/phase3.json
+          python -B -m scripts.evaluate_phase3 --data data/phase3_followup_turns.jsonl --enforce --output artifacts/ci/phase3-followup.json
           python -B -m scripts.check_phase2_1_1_restart --suite data/phase2_1_1_regression.jsonl --output artifacts/ci/sqlite-restart.json
           python -B -m scripts.evaluate_phase2_1 --catalogue --output artifacts/ci/catalogue.json
       - name: Upload test evidence
@@ -55,5 +61,42 @@ jobs:
         with:
           name: yai-offline-results
           path: artifacts/ci/
+          retention-days: 14
+          if-no-files-found: ignore
+
+  chrome-tests:
+    if: github.event_name == 'workflow_dispatch' && inputs.chrome
+    name: Chrome and SQLite (offline)
+    runs-on: windows-2025
+    timeout-minutes: 12
+    env:
+      YAI_BROWSER_HEADLESS: '1'
+      OPENBLAS_NUM_THREADS: '2'
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14'
+          cache: pip
+      - name: Install runtime dependencies and Playwright driver
+        shell: pwsh
+        run: |
+          python -m pip install -r requirements.txt
+          npm install --prefix "$env:RUNNER_TEMP/yai-browser" --no-audit --no-fund playwright@1.62.1
+      - name: Run the real application and verify Chrome
+        shell: pwsh
+        run: |
+          $env:YAI_PLAYWRIGHT_PATH = "$env:RUNNER_TEMP/yai-browser/node_modules/playwright"
+          python -B -m scripts.check_phase3_followup_live --model disabled --output artifacts/ci-chrome/browser
+          python -B -m scripts.check_phase2_1_1_restart --phase3-data data/phase3_followup_turns.jsonl --check-paused-case fu-stashed --output artifacts/ci-chrome/sqlite-restart.json
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: yai-chrome-results
+          path: artifacts/ci-chrome/
           retention-days: 14
           if-no-files-found: ignore

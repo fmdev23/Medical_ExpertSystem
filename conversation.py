@@ -190,7 +190,7 @@ SHORT_ANSWERS = {
 
 
 def short_answer_state(text):
-    phrase = re.sub(r"^da(?:\s*[,;]\s*|\s+)", "", dialogue_phrase(text))
+    phrase = re.sub(r"^(?:da|u)(?:\s*[,;]\s*|\s+)", "", dialogue_phrase(text))
     phrase = re.sub(r"^(?:toi|tui|minh|em) ", "", phrase)
     return next((state for state, choices in SHORT_ANSWERS.items() if phrase in choices), None)
 
@@ -208,12 +208,12 @@ def dialogue_move(text):
     if re.fullmatch(r"(?:cai|chuyen|vu|cau) (?:vua (?:noi|nay)|hoi nay|luc nay|nay|do|kia)(?: do| day)?", personal):
         return "reference"
     trend = re.sub(r"^(?:(?:gio|bay gio|hom nay|nay|hien tai) )?(?:thay |cam thay )?", "", personal)
-    if re.fullmatch(r"(?:van )?chua (?:het|khoi|dut)(?: han)?", trend):
+    if re.fullmatch(r"van con|(?:van )?chua (?:het|khoi|dut)(?: han)?", trend):
         return "ongoing"
     if re.fullmatch(r"(?:van vay|cung vay(?: ha)?|y chang(?: cu)?|nhu cu|van nhu cu|chua thay doi|chua do(?: hon)?)", trend):
         return "unchanged"
-    if re.fullmatch(r"(?:do(?: hon| nhieu| nhieu hon)?(?: (?:chut|ti))?(?: roi)?|bot(?: chut| nhieu)?(?: roi)?|"
-                    r"con chut|nang (?:hon|them)|te hon|kho chiu hon|(?:cung )?hoi hoi)", trend):
+    if re.fullmatch(r"(?:do(?: hon| nhieu| nhieu hon)?(?: (?:chut|ti))?|bot(?: chut| nhieu)?|"
+                    r"con chut|nang (?:hon|them)|te hon|kho chiu hon|(?:cung )?hoi hoi)(?: roi)?", trend):
         return "progress"
     if re.fullmatch(r"(?:cung )?(?:(?:khong|hong) (?:biet|ro)(?: (?:noi|ta|ke) sao)?(?: nua)?|"
                     r"khong nho(?: ro)?(?: dau| nua)?|chang biet noi sao|kho noi qua|ky ky(?: sao)?|kho chiu qua|khong on(?: lam)?|sao sao ay)", trend):
@@ -430,10 +430,10 @@ def unresolved_conflicts(text, understood):
     return conflicts
 
 
-def record_progress(conv, text):
-    """Update a clear self-reference without treating improvement as resolution."""
+def progress_symptom(conv, text):
+    """Find a recent self symptom for a progress report independent of the question."""
     active = conv["confirmed_symptoms"]
-    if len(active) != 1 or conv.get("focus") == "mental_health" or conv.get("pending_paused") == "pause":
+    if len(active) != 1 or conv.get("focus") == "mental_health":
         return None
     code = active[0]
     fact = conv["facts"][code]
@@ -441,6 +441,19 @@ def record_progress(conv, text):
     if (conv["turn_count"] - reference_turn > 5
             or conv.get("last_other_report", -1) > fact["turn"]):
         return None
+    if (pause := conv.get("pending_paused")):
+        marked_self = re.match(r"^(?:toi|tui|minh|em) ", dialogue_phrase(text))
+        continued = conv.get("last_dialogue_move") == "progress" and fact["turn"] == conv["turn_count"] - 1
+        if pause != "information" or not (marked_self or continued):
+            return None
+    return code
+
+
+def record_progress(conv, text):
+    """Update a clear self-reference without treating improvement as resolution."""
+    if not (code := progress_symptom(conv, text)):
+        return None
+    fact = conv["facts"][code]
     phrase = dialogue_phrase(text)
     if re.search(r"\bhoi hoi\b", phrase):
         fact["severity"] = "low"

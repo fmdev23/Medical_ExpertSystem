@@ -103,6 +103,11 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
             r"(?:(?:thay|cam thay) )?(?:(?:(?:trong )?nguoi )?(?:khong|hong|chua) (?:duoc )?khoe"
             r"(?: (?:lam|may|chut nao|nom na))?|(?:trong )?nguoi (?:ky ky|la la|khang khac))", phrase):
         return "unknown", "wellbeing_question"
+    if not (codes or changes or text.rstrip().endswith("?")) and re.fullmatch(
+            r"(?:(?:bay gio|gio|hien (?:tai|gio)|nay) )?(?:(?:toi|tui|minh|em) )?"
+            r"(?:(?:da|lai|van) )?nuot (?:binh thuong|duoc(?: nuoc (?:bot|mieng))?)"
+            r"(?: tro lai| nhu truoc)?(?: roi)?", phrase):
+        return "medical_symptom", "swallowing_able"
     swallowing = swallowing_difficulty_state(text)
     if swallowing:
         if codes == {DIFFICULTY_SWALLOWING} and not changes:

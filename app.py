@@ -40,7 +40,7 @@ from flask import Flask, Response, has_request_context, jsonify, render_template
 from flask.sessions import SecureCookieSessionInterface
 from werkzeug.exceptions import HTTPException
 from conversation import (
-    FACT_STATE_LABELS, age_scope, age_statement, bowel_observation, dialogue_move, merge_facts, new_conversation,
+    FACT_STATE_LABELS, age_scope, age_statement, bowel_observation, dialogue_move, merge_facts, new_conversation, progress_symptom,
     reported_condition_updates, reported_condition_views, short_answer_state, understand_turn, unresolved_conflicts,
     visible_fact_items,
 )
@@ -80,12 +80,6 @@ _store_cache = {}
 _store_lock = threading.Lock()
 _rates = defaultdict(deque)
 _rate_lock = threading.Lock()
-PENDING_INTERRUPTS = {"pause", "mental_health", "safety_answer", "safety_recheck", "chat", "greeting",
-                      "off_topic", "information", "other_report", "resume_emotional", "wellbeing_question",
-                      "swallowing_question", "swallowing_history", "swallowing_able", "swallowing_recovered", "episode_reference",
-                      "context_assessment"}
-
-
 def get_store():
     path = app.config["STORE_PATH"]
     with _store_lock:
@@ -109,6 +103,9 @@ def get_session_data():
                 pass
         session.setdefault("sid", secrets.token_urlsafe(32))
     conv = get_store().load(session["sid"]) or new_conversation()
+    if not conv.get("pending_question"):
+        conv.pop("pending_paused", None)
+        conv.pop("pending_topics", None)
     if conv.get("last_results") and age_scope(conv["profile"]) != "adult":
         conv["last_results"] = []
         conv["processing"] = {"diagnosis": {"provider": "not_requested", "status": "age_ineligible"}}
@@ -116,7 +113,21 @@ def get_session_data():
 
 
 def save_session(conv):
+    if not conv.get("pending_question"):
+        conv.pop("pending_paused", None)
+        conv.pop("pending_topics", None)
     get_store().save(session["sid"], conv)
+
+
+def dialogue_outcome(conv, action):
+    outcome = {"action": action, "pending_paused": bool(conv.get("pending_question") and conv.get("pending_paused"))}
+    conv["last_dialogue_outcome"] = outcome
+    return outcome
+
+
+def activate_question(conv):
+    conv.pop("pending_paused", None)
+    conv["pending_topics"] = list(conv["confirmed_symptoms"])
 
 
 def clear_session():
@@ -241,6 +252,8 @@ def chat():
             reply = "Bạn đang hỏi một tình huống giả định về người khác. Nếu dấu hiệu thực sự đang xảy ra, hãy cho mình biết để nhận hướng dẫn phù hợp."
         else:
             reply = "Mô tả có nhắc đến người khác. Bạn có thể bắt đầu phiên mới để ghi riêng triệu chứng của người đó."
+        dialogue = dialogue_outcome(conv, "emergency" if conv.get("urgent") else
+                                    "emergency_other" if other_flags else "other_report")
         remember(conv, original_message, reply)
         save_session(conv)
         return jsonify(reply=reply, primary_intent="health_information" if hypothetical and not delivered["urgent"] else "medical_symptom",
@@ -252,7 +265,7 @@ def chat():
                        unknown=symptoms_to_vietnamese(conv.get("unknown_symptoms", [])),
                        language_entities=sorted(other_entities, key=lambda item: item["span"]),
                        reported_conditions=reported_condition_views(conv, definitions),
-                       processing=conv.get("processing", {}), followup=None,
+                       processing=conv.get("processing", {}), followup=None, dialogue=dialogue,
                        pending_question=conv.get("pending_question"), results=conv.get("last_results", []))
     conversational_intent = chat_intent(message)
     informational = conversational_intent in INFORMATIONAL_INTENTS
@@ -262,7 +275,7 @@ def chat():
     prior_question = conv.get("pending_question") or {}
     move = dialogue_move(message)
     short = short_answer_state(message)
-    paused = conv.get("pending_paused") in PENDING_INTERRUPTS
+    paused = bool(prior_question and conv.get("pending_paused"))
     safety_pending = bool(conv.get("safety_question"))
     # After a detour, explicit mentions and typed slot values still apply. Bare
     # agreement or denial cannot be bound to a question about an older topic.
@@ -297,8 +310,23 @@ def chat():
             primary, conversational_intent = "emotional_support", "safety_answer"
         else:
             primary, conversational_intent = "emotional_support", "safety_recheck"
-    elif paused and short and not age_update:
-        primary, conversational_intent = "unknown", "confirm_reference"
+    elif paused and not (codes or changes or age_update):
+        trend_fragment = move in {"ongoing", "unchanged", "progress"} and not progress_symptom(conv, message)
+        onset = duration_answer(message)
+        active = conv["confirmed_symptoms"]
+        pause_reason = conv["pending_paused"]
+        clear_onset = (onset and prior_question.get("field") in {"duration", "abdominal_duration"}
+                       and not (safety_pending or other_reports) and len(active) == 1
+                       and conv["facts"][active[0]]["turn"] == conv["turn_count"] - 2
+                       and (pause_reason == "greeting"
+                            or (pause_reason == "mental_health" and fold_text(onset[0]).startswith("tu "))
+                            or (pause_reason == "off_topic" and onset[1])))
+        fragment = (short or trend_fragment
+                    or fold_text(message).strip(" .!?") in {"roi", "chua"}
+                    or (not clear_onset and ((onset and primary != "emotional_support")
+                                             or (primary == "clarification" and conversational_intent == "symptoms"))))
+        if fragment:
+            primary, conversational_intent = "unknown", "confirm_reference"
     if other_reports and primary == "unknown":
         primary, conversational_intent = "medical_symptom", "symptoms"
     if intent == "help":
@@ -320,7 +348,9 @@ def chat():
         # Một câu hỏi ngoài lề có thể khiến câu đáp ngắn mất tham chiếu.
         competing_question = message.rstrip().endswith("?") or re.search(r"\b(?:khong|hong)(?: vay)?[!. ]*$", fold_text(message))
         interrupts = (conversational_intent != "off_topic" or competing_question or prior_question.get("field") == "age")
-        if conv.get("pending_question") and interrupts and (not paused or conversational_intent in PENDING_INTERRUPTS):
+        keeps_context = (conversational_intent in {"acknowledgement", "confirm_reference"}
+                         or (paused and conversational_intent == "clarification"))
+        if conv.get("pending_question") and interrupts and not keeps_context:
             conv["pending_paused"] = conversational_intent
         if primary == "emotional_support":
             conv["focus"] = "mental_health"
@@ -332,6 +362,7 @@ def chat():
             reply += "\n\nVới các dấu hiệu thể chất đã ghi nhận, khuyến nghị đi khám trong ngày vẫn áp dụng."
             side_processing["diagnosis"]["action"] = "same_day"
         conv["last_side_processing"] = side_processing
+        dialogue = dialogue_outcome(conv, conversational_intent)
         remember(conv, original_message, reply)
         save_session(conv)
         return jsonify(reply=reply, primary_intent=primary, conversation_intent=conversational_intent,
@@ -339,7 +370,7 @@ def chat():
                        facts=conv["facts"], symptoms=symptoms_to_vietnamese(conv["confirmed_symptoms"]),
                        denied=symptoms_to_vietnamese(conv["denied_symptoms"]), resolved=symptoms_to_vietnamese(conv["resolved_symptoms"]),
                        unknown=symptoms_to_vietnamese(conv["unknown_symptoms"]), language_entities=other_entities,
-                       followup=None, pending_question=conv.get("pending_question"), results=conv.get("last_results", []),
+                       followup=None, pending_question=conv.get("pending_question"), results=conv.get("last_results", []), dialogue=dialogue,
                        reported_conditions=reported_condition_views(conv, definitions),
                        processing=side_processing)
     understood = baseline_understood
@@ -390,7 +421,7 @@ def chat():
                         fact["circumstance"] = onset_context
                     elif onset_context.casefold() not in context.casefold():
                         fact["circumstance"] = f"{context} · {onset_context}"
-        if conv["pending_question"] != prior_question or conv["profile_updates"] or codes or changes:
+        if conv["pending_question"] != (prior_question or None):
             conv.pop("pending_paused", None)
         pending_field = (conv.get("pending_question") or {}).get("field", "")
         if ((pending_field == "duration" and not conv["confirmed_symptoms"])
@@ -422,7 +453,9 @@ def chat():
     diagnosis = {"provider": "safety_rules" if guard["urgent"] else "not_requested"}
     inference = {"results": [], "uncertain": True, "gap": 0}
     followup = None
+    executed_action = None
     if guard["urgent"]:
+        executed_action = "emergency"
         conv["pending_question"] = None
         reply = emergency_reply(guard["flags"])
         if conversational_intent == "summary" and not other_flags:
@@ -430,10 +463,12 @@ def chat():
         if other_flags:
             reply += "\n\n" + emergency_reply(other_flags, other_person=True)
     elif other_flags:
+        executed_action = "emergency_other"
         if conv.get("pending_question"):
             conv["pending_paused"] = "other_report"
         reply = emergency_reply(other_flags, other_person=True)
     elif understood.get("ambiguous_reference"):
+        executed_action = "clarification"
         conversational_intent = "clarification"
         reply = "Bạn đang nói triệu chứng nào đã hết? Bạn có thể nêu tên triệu chứng giúp mình."
     else:
@@ -455,6 +490,7 @@ def chat():
                    and (present or conv.get("reported_conditions") or conv.get("pending_question")
                         or understood.get("unparsed_complaint")))
         if conflicts and not inference.get("priority"):
+            executed_action = "clarification"
             inference = {"results": [], "uncertain": True, "gap": 0}
             diagnosis = {"provider": "knowledge_base", "status": "conflicting_evidence"}
             label = ", ".join(symptoms_to_vietnamese(sorted(conflicts))).lower()
@@ -464,21 +500,31 @@ def chat():
                 reply = f"Mình chưa rõ hiện bạn còn {label} hay đã hết. Bạn xác nhận giúp mình nhé."
                 conv["pending_question"] = {"kind": "clarification", "symptom": symptom,
                                             "text": f"Hiện bạn còn {label} không?"}
-        elif conversational_intent in {"swallowing_question", "swallowing_history", "swallowing_absent",
+                activate_question(conv)
+        elif conversational_intent in {"swallowing_question", "swallowing_history", "swallowing_able", "swallowing_absent",
                                        "swallowing_resolved"} and not inference.get("priority"):
             reply = side_reply(conv, message, conversational_intent)
             if emotion_kind(fold_text(message)):
                 reply = "Mình nghe là chuyện này cũng đang làm bạn lo. " + reply
+                if conversational_intent == "swallowing_question":
+                    executed_action = "empathy_and_clarify"
             if conv.get("pending_question"):
                 conv["pending_paused"] = conversational_intent
         elif conversational_intent == "resume" and not inference.get("priority"):
             question = conv.get("pending_question")
-            conv.pop("pending_paused", None)
-            conv.pop("last_other_report", None)
-            conv["focus"] = "symptoms"
-            conv["symptom_resume_turn"] = conv["turn_count"]
-            reply = "Ừ, mình quay lại phần sức khỏe nhé. "
-            reply += question["text"] if question else "Bạn muốn bổ sung điều gì?"
+            topics = set(conv.get("pending_topics", ()))
+            if question and question.get("symptom"):
+                topics.add(question["symptom"])
+            if question and paused and codes and not codes & topics:
+                executed_action = "confirm_reference"
+                reply = "Bạn muốn kể thêm về dấu hiệu vừa nhắc, hay quay lại câu mình hỏi trước đó? Bạn nói rõ thêm một chút nhé."
+            else:
+                conv.pop("pending_paused", None)
+                conv.pop("last_other_report", None)
+                conv["focus"] = "symptoms"
+                conv["symptom_resume_turn"] = conv["turn_count"]
+                reply = "Ừ, mình quay lại phần sức khỏe nhé. "
+                reply += question["text"] if question else "Bạn muốn bổ sung điều gì?"
         elif conversational_intent == "skip_question" and not inference.get("priority"):
             conv["pending_question"] = None
             conv.pop("pending_paused", None)
@@ -499,6 +545,8 @@ def chat():
             sign = symptoms_to_vietnamese([symptom])[0].lower()
             if "recurrence" in episode:
                 reply = f"Mình ghi nhận bạn có {sign} vào {episode['prior_episode']} và thấy lại vào {episode['recurrence']}."
+            elif "prior_episode" in episode:
+                reply = f"Mình ghi nhận bạn cũng có {sign} vào {episode['prior_episode']}."
             else:
                 reply = f"Mình ghi nhận bạn thấy {sign} {episode['circumstance']}."
         elif (age_update and not (present or codes or changes or inference.get("priority"))
@@ -547,6 +595,7 @@ def chat():
             if primary == "medical_symptom" and emotion_kind(fold_text(message)):
                 reply = "Mình nghe là chuyện này cũng đang làm bạn lo. " + reply
             if followup:
+                activate_question(conv)
                 reply += "\n\n" + ("Để phân biệt rõ hơn: " if followup["kind"] == "differential" else "") + followup["text"]
         if not move and has_update and clinical:
             conv["focus"] = "symptoms"
@@ -589,6 +638,7 @@ def chat():
     conv["safety_flags"] = guard["flags"]
     conv["last_results"] = summaries
     conv["last_dialogue_move"] = move
+    dialogue = dialogue_outcome(conv, executed_action or conversational_intent)
     remember(conv,original_message,reply)
     save_session(conv)
     def event(item):
@@ -601,7 +651,7 @@ def chat():
                          unknown=symptoms_to_vietnamese(conv.get("unknown_symptoms",[])),
                          turn=conv["turn_count"], intent="symptom", primary_intent=primary, conversation_intent=conversational_intent,
                          llm_fallback=wording["status"]=="fallback",processing=processing,
-                         followup=followup, pending_question=conv.get("pending_question"), facts=conv["facts"],
+                         followup=followup, pending_question=conv.get("pending_question"), facts=conv["facts"], dialogue=dialogue,
                          language_entities=literal_entities,
                          language_candidates=original_annotations(
                              self_view, original_message, understood.get("language_candidates", ())),
@@ -661,6 +711,9 @@ def case_summary():
     if conv.get("urgent"):
         lines += ["", "Phiên có cảnh báo cần ưu tiên đánh giá y tế. Không chờ kết quả đối chiếu của ứng dụng."]
     lines += ["", "Tóm tắt phục vụ trao đổi thông tin trước khi khám."]
+    last_action = (conv.get("last_dialogue_outcome") or {}).get("action")
+    paused = bool(conv.get("pending_question") and conv.get("pending_paused"))
+    dialogue = {"action": last_action, "pending_paused": paused} if last_action or paused else None
     return jsonify(summary_text="\n".join(lines), urgent=bool(conv.get("urgent")), safety=safety_view(conv),
                    facts=conv["facts"], symptoms=symptoms_to_vietnamese(conv["confirmed_symptoms"]),
                    denied=symptoms_to_vietnamese(conv["denied_symptoms"]),
@@ -670,6 +723,7 @@ def case_summary():
                    results=conv.get("last_results", []), followup=conv.get("pending_question"), reported_conditions=reports,
                    messages=conv.get("messages", []), profile=conv.get("profile", {}),
                    processing=conv.get("last_side_processing", conv.get("processing", {})),
+                   dialogue=dialogue,
                    notice="Tóm tắt dữ kiện của phiên, không phải bệnh án hoặc kết luận chẩn đoán.")
 
 

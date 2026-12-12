@@ -243,6 +243,10 @@ def episode_answer(text):
     if re.fullmatch(r"(?:(?:truoc (?:khi )?an|luc chua an) (?:thi )?(?:binh thuong|chua (?:bi |thay )?dau),?\s+)?"
                     r"(?:an xong|sau (?:khi an|bua an)) (?:thi )?(?:moi )?(?:bi|thay|cam thay)(?: (?:dau|vay|the))?", phrase):
         return {"circumstance": "sau khi ăn"}
+    past = re.fullmatch(r"(.+?) (?:th[ìi] )?c[ũu]ng (?:b[ịi]|c[óo])(?: r[ồo]i)?",
+                        text.strip(" .!…"), re.I)
+    if past and re.fullmatch(r"(?:hom|bua|dem|toi|sang)(?: hom)? (?:qua|kia)", dialogue_phrase(past[1])):
+        return {"prior_episode": past[1]}
     episodes = re.fullmatch(
         r"(.+?) (?:th[ìi] )?(?:c[óo]|b[ịi])(?: (?:m[ộo]t|1) (?:l[ầa]n|c[ơo]n))?[,;] *(?:r[ồo]i )?"
         r"(.+?) (?:th[ìi] )?(?:l[ạa]i b[ịi]|b[ịi] l[ạa]i|t[áa]i ph[áa]t|tr[ởo] l[ạa]i)(?: r[ồo]i)?",
