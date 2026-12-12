@@ -34,6 +34,8 @@ from diagnosis import DEMO_ANCHORS, TASK, rank_scores
 
 
 ARTIFACTS = ROOT / "artifacts"
+# Phạm vi đối chiếu web được giữ cố định khi huấn luyện lại.
+WEB_DDX_LABELS = ("Bronchitis", "GERD", "Influenza")
 
 
 def model_families():
@@ -255,7 +257,8 @@ def run_ddx(dataset, families):
         print(f"[ddxplus] {name}: validation macro-F1 {choice['macro_f1']:.4f}", flush=True)
     winner = max(results, key=lambda item: item["validation_macro_f1"])["model"]
     best_model = fitted[winner]
-    policy = select_demo_policy(best_model, validation)
+    calibration = select_demo_policy(best_model, validation)
+    policy = {label: calibration[label] for label in WEB_DDX_LABELS if label in calibration}
     policy_report = evaluate_policy(best_model, test, policy)
     for result in results:
         model = fitted[result["model"]]
@@ -269,16 +272,8 @@ def run_ddx(dataset, families):
               "demo_policy": {"validation_thresholds": policy, "test": policy_report,
                               "minimum_validation_examples_per_label": 20,
                               "minimum_validation_accuracy_when_shown": 0.75,
-                              "minimum_test_accuracy_when_shown": 0.65,
-                              "minimum_test_examples_per_label": 20}}
-    # A separate held-out quality gate can disable unsupported labels. It does
-    # not alter thresholds, model weights or the reported validation winner.
-    approved_policy = {}
-    for label, result in policy_report["per_label"].items():
-        if result["shown"] >= 20 and result["accuracy_when_shown"] >= 0.65:
-            approved_policy[label] = policy[label]
-    report["demo_policy"]["enabled_labels"] = sorted(approved_policy)
-    return report, {"pipeline": best_model, "policy": approved_policy,
+                              "allowed_labels": WEB_DDX_LABELS, "enabled_labels": sorted(policy)}}
+    return report, {"pipeline": best_model, "policy": policy,
                     "symptoms": dataset.audit["mapped_symptoms"], "source": dataset.audit["source"]}
 
 

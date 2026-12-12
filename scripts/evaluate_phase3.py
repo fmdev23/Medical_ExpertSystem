@@ -235,6 +235,8 @@ def main():
     args = parser.parse_args()
     hashes = verify_benchmark_lock(args.data, required=args.enforce)
     cases = load_turns(args.data, args.split)
+    if not cases:
+        parser.error(f"Tập {args.data.name} không có lượt cho split {args.split}.")
     suite = [{"id": case, "group": turns[0]["origin_case_group"], "objective": ", ".join(turns[0]["tags"]),
               "turns": turns} for case, turns in cases.items()]
     exported = "".join(json.dumps(case, ensure_ascii=False) + "\n" for case in suite).encode("utf-8")
