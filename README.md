@@ -14,7 +14,7 @@ Xem [báo cáo tiến độ và minh chứng ngày 04/12/2026](docs/BAO_CAO_TIEN
 
 [Ma trận mô hình và kiểm thử ngày 05/12/2026](docs/DOI_CHIEU_MO_HINH_VA_HOI_THOAI_2026-12-05.md) chỉ ra từng dòng của 21 tổ hợp, mô hình nào tham gia vào chat và kết quả khi thay đổi số ca train.
 
-Đã hoàn thành **21 tổ hợp huấn luyện và đánh giá (3 bộ × 7 họ mô hình)** trên ba bộ riêng gồm DDXPlus English v2, UCI Early Stage Diabetes và UCI Acute Inflammations. Chat dùng Bernoulli Naive Bayes đã học từ DDXPlus. Xem phương pháp, phạm vi và kết quả trong [kế hoạch C](docs/KE_HOACH_C.md), [báo cáo Đồ án 2](docs/Bao_cao_Do_an_2_Y_AI.md#410-kết-quả-mở-rộng-phương-án-c) và [kịch bản bảo vệ](docs/BAO_VE_DNC.md).
+Đã hoàn thành **21 tổ hợp huấn luyện và đánh giá (3 bộ × 7 họ mô hình)** trên ba bộ riêng gồm DDXPlus English v2, UCI Early Stage Diabetes và UCI Acute Inflammations. Từ Phase 5, Bernoulli Naive Bayes của DDXPlus được giữ cho nghiên cứu. Nhận định trong chat dựa trên Knowledge Base và Safety. Xem [kế hoạch C](docs/KE_HOACH_C.md), [báo cáo Đồ án 2](docs/Bao_cao_Do_an_2_Y_AI.md#410-kết-quả-mở-rộng-phương-án-c) và [bảo vệ Phase 5](docs/PHASE5_IMPLEMENTATION_REPORT.md).
 
 Kiểm tra dữ liệu đầu vào, thư viện và trạng thái từng cặp thí nghiệm bằng lệnh sau.
 
@@ -22,11 +22,11 @@ Kiểm tra dữ liệu đầu vào, thư viện và trạng thái từng cặp t
 .\.venv\Scripts\python.exe -B train.py --check-setup
 ```
 
-Tái lập thí nghiệm bằng `python train.py --train-diagnosis` trong môi trường dự án. Danh mục nguồn, phiên bản và mã SHA-256 nằm ở [data/datasets.json](data/datasets.json). Giữ ZIP DDXPlus English v2 tại `data/raw/ddxplus-v2.zip` và hai bộ UCI ở đường dẫn trong danh mục. Kết quả nằm trong `artifacts/experiments.csv` và `artifacts/experiments.json`. Ứng dụng dùng `artifacts/ddxplus_best.joblib`.
+Chạy lượt thí nghiệm mới bằng `python train.py --train-diagnosis --output-dir artifacts/diagnosis-research/run-01`. Danh mục nguồn, phiên bản và mã SHA-256 nằm ở [data/datasets.json](data/datasets.json). Kết quả lịch sử nằm trong `artifacts/experiments.csv` và `artifacts/experiments.json`. Cấu hình `auto` kiểm tra checkpoint `artifacts/ddxplus_best.joblib` bằng [manifest DDXPlus](data/ddxplus_model_manifest.json).
 
 Chạy `python -m scripts.compare_diagnosis --matrix` để đối chứng bảy mô hình DDXPlus từ ma trận trên ca mô phỏng có tối đa ba triệu chứng ánh xạ. Lượt này lưu `artifacts/diagnosis_sparse_matrix.json` để so sánh xếp hạng và số ca đủ ngưỡng hiển thị.
 
-Lệnh `python train.py --train-all` chạy cả ma trận và phần mở rộng gồm VietMed-NER, MedQuAD, ViBioMIR. Kết quả phần mở rộng nằm ở `artifacts/extensions/extensions.json`.
+Lệnh `python train.py --train-all --output-dir artifacts/diagnosis-research/run-02` chạy cả ma trận và phần mở rộng VietMed-NER, MedQuAD, ViBioMIR. Báo cáo phần mở rộng nằm trong `extensions/extensions.json` dưới thư mục kết quả.
 
 Xem danh sách tải dữ liệu và checkpoint, vị trí lưu, lệnh tự chạy và các tệp làm minh chứng trong [TAI_DU_LIEU_VA_TU_TRAIN.md](docs/TAI_DU_LIEU_VA_TU_TRAIN.md). Tham số `--output-dir` lưu kết quả của lượt tái lập vào một thư mục riêng.
 
@@ -55,7 +55,7 @@ py -m venv .venv
 
 ## Chế độ cục bộ mặc định
 
-Y-AI dùng NLP trong Python, Logistic Regression hỗ trợ trạng thái dấu hiệu và Bernoulli Naive Bayes đối chiếu với DDXPlus. Câu mơ hồ có dấu hiệu phù hợp sẽ tạo một câu hỏi xác nhận. Cấu hình này chạy được cùng Flask trên CPU.
+Y-AI dùng NLP ngoại tuyến trong Python và Logistic Regression cho một phần bài toán assertion. Câu mơ hồ có dấu hiệu phù hợp sẽ tạo một câu hỏi xác nhận. Safety và Knowledge Base xử lý cảnh báo, phạm vi tuổi và nhận định tham khảo trên CPU.
 
 ```dotenv
 CHAT_PROVIDER=disabled
@@ -63,7 +63,7 @@ DIAGNOSIS_MODEL=auto
 ALLOW_CLOUD_CHAT=false
 ```
 
-`CHAT_PROVIDER` điều khiển kết nối mô hình ngôn ngữ. `DIAGNOSIS_MODEL` điều khiển đối chứng DDXPlus. [Kết quả và thời gian trên Chrome](docs/HOI_THOAI_NHAP_VAI_2026-12-05.md)
+`CHAT_PROVIDER` điều khiển kết nối mô hình ngôn ngữ. `DIAGNOSIS_MODEL=auto` xác minh và tải checkpoint DDXPlus với trạng thái `research_only`. `DIAGNOSIS_MODEL=disabled` bỏ bước tải. Xem trạng thái thực tế tại `/api/status`. Khi chạy cục bộ và để trống `SECRET_KEY`, SQLite giữ khóa ký cookie để phiên tiếp tục hoạt động sau restart. Chế độ production yêu cầu khóa cấu hình riêng.
 
 ## LM Studio tùy chọn
 
@@ -93,13 +93,13 @@ Python xử lý các dữ kiện đã rõ. Với cách kể mơ hồ có từ kh
 
 Nhập “Tôi sổ mũi và đau họng hai ngày nay”, sau đó hỏi “Vậy tôi có thể bị gì?” và “Tôi nên làm gì tiếp?”. Có thể kể thêm hoặc sửa triệu chứng. Nút Có/Không là gợi ý khi cần phân biệt các khả năng gần nhau.
 
-Thử phiên mới với “Tui sốt, ho, đau cơ và ớn lạnh từ bữa hôm qua”. Model đã lưu gợi ý cúm theo phạm vi nghiên cứu và gắn nguồn dữ liệu. Nhập tiếp “Tui hết ho rồi” để xem nhận định được cập nhật. Ba nhóm đã qua kiểm tra phạm vi là cúm, viêm phế quản và trào ngược dạ dày thực quản. Cảnh báo nguy hiểm chạy trước model.
+Thử phiên mới với “Tui 29 tuổi, sốt, ho, đau cơ và ớn lạnh từ bữa hôm qua”. Knowledge Base đối chiếu nhóm dấu hiệu với nguồn tham khảo. Nhập tiếp “Tui hết ho rồi” để xem nhận định cập nhật. Nếu có dấu hiệu cần đánh giá y tế, Safety xử lý trước bước nhận định.
 
 Chat nhận thêm cách kể như “nhói nhẹ ở vùng đầu”, lưu mức ảnh hưởng sinh hoạt, vị trí và đặc điểm cơn đau. Mỗi lượt hỏi một thông tin còn thiếu; không hỏi lại nguyên câu khi đã nhận câu trả lời. Đau đầu/chóng mặt đơn thuần không tự dẫn tới tên migraine: cần thêm đặc điểm cơn phù hợp. Khi chưa đủ dữ kiện, có hướng đánh giá theo nhóm triệu chứng và hướng dẫn có nguồn thay vì lặp câu chung.
 
-Trạng thái “Nhận định từ mô hình nghiên cứu” xuất hiện khi chat dùng kết quả DDXPlus. Trạng thái “LM Studio đã phân tích câu nhập” cho biết lượt đó dùng LM Studio để hiểu lời kể. Khi tệp model bệnh chưa có hoặc đặt `DIAGNOSIS_MODEL=disabled`, hệ thống dùng luật tham khảo.
+Trạng thái “Phản hồi theo dữ liệu tham khảo” gắn với Knowledge Base. Trạng thái “LM Studio đã phân tích câu nhập” cho biết lượt đó dùng LM Studio để hiểu lời kể. Khi thiếu hoặc không xác minh được checkpoint, ứng dụng vẫn trả lời bằng luồng ngoại tuyến.
 
-Các mẫu có nguồn nằm trong `knowledge_base/patient_guidance.json` và dùng chung cho các chủ đề ở người trưởng thành. Luồng chat ưu tiên dấu hiệu cần khám, đối chiếu các triệu chứng đang có và chỉ dùng mô hình DDXPlus để đối chứng khi kết quả phù hợp. Các nhóm triệu chứng có dấu hiệu riêng được hiển thị song song trong sidebar, ưu tiên nhóm cần khám sớm. Bệnh do người dùng báo có mục riêng. Khi người dùng đổi chủ đề, chat trả lời chủ đề mới và cập nhật các nhóm nếu có dữ kiện thay đổi. Tải lại trang khôi phục tối đa 30 lượt trao đổi gần nhất của phiên. Các trường hợp tiêu chảy và nôn có thể gợi ý nhóm viêm dạ dày–ruột hoặc ngộ độc thực phẩm tùy bối cảnh.
+Các mẫu có nguồn nằm trong `knowledge_base/patient_guidance.json` và dùng chung cho các chủ đề ở người trưởng thành. Các nhóm triệu chứng có dấu hiệu riêng được hiển thị song song trong sidebar, ưu tiên hướng dẫn khám khi cần. Bệnh do người dùng báo có mục riêng. Khi người dùng đổi chủ đề, chat xử lý lượt mới cùng dữ kiện còn hiệu lực. Tải lại trang khôi phục tối đa 30 lượt trao đổi gần nhất của phiên.
 
 Tên bệnh người dùng báo được lưu riêng với kết quả suy luận. Chat phân biệt tự báo, nghi ngờ, kết quả xét nghiệm, chẩn đoán do người dùng thuật lại, đính chính và tiền sử. Phạm vi tên bệnh hỗ trợ nằm trong `reported_conditions` của cơ sở tri thức. Khi có dấu hiệu cần đánh giá sớm, chat ưu tiên hướng dẫn khám trước phần đối chiếu.
 
@@ -121,7 +121,7 @@ Bộ kiểm thử tự động đọc `data/dialogue_cases.json`. Bộ này kế
 - storage.py: phiên SQLite.
 - templates/, static/: giao diện chat.
 - assertion_model.py, train.py, data/, artifacts/: ML và MLP nhỏ, dữ liệu và model đã học.
-- `diagnosis_data.py`, `diagnosis_training.py` và `diagnosis.py` kiểm tra nguồn, chạy 21 tổ hợp và dùng model DDXPlus trong chat.
+- `diagnosis_data.py`, `diagnosis_training.py` và `diagnosis.py` kiểm tra nguồn, chạy ma trận thực nghiệm và xác minh checkpoint DDXPlus.
 - `extension_training.py` chạy các thí nghiệm nhận diện, xếp hạng nguồn và khảo sát truy vấn.
 - docs/: quy định học phần và các tài liệu báo cáo cần giữ.
 - test_app.py: bộ kiểm tra gọn cho chức năng chính.
@@ -138,4 +138,4 @@ Không còn thư mục tools, reports, dist, ảnh render tạm, pipeline PhoBER
 .\.venv\Scripts\python.exe -B train.py --evaluate
 ```
 
-`python train.py` huấn luyện lại hai model trạng thái triệu chứng. `python train.py --train-diagnosis` chạy thí nghiệm bệnh của phương án C.
+`python train.py` huấn luyện hai model assertion vào `artifacts/assertion-research/`. Dùng `--output-dir` cho lượt mới. Để chạy ứng viên assertion vừa train trong môi trường QA, đặt `YAI_ASSERTION_RESEARCH_DIR` cùng `YAI_ASSERTION_ML_SHA256` hoặc `YAI_ASSERTION_MLP_SHA256` từ báo cáo của đúng file.

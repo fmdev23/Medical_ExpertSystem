@@ -136,7 +136,7 @@ def attach_source_ages(cases):
         raise ValueError("Missing source age")
 
 
-def serve(run_dir, *, all_rows=False, dialogues_only=False, dialogue_split="all", source_age=False):
+def serve(run_dir, *, all_rows=False, dialogues_only=False, dialogue_split="all", source_age=False, training_dir=None):
     import diagnosis
     import knowledge_base
     from werkzeug.serving import make_server
@@ -161,9 +161,11 @@ def serve(run_dir, *, all_rows=False, dialogues_only=False, dialogue_split="all"
 
     dialogues = load_scenarios(dialogue_split)[1] if all_rows or dialogues_only else []
 
-    diagnosis.ARTIFACT = run_dir / "ddxplus_best.joblib"
-    knowledge_base.MEDQUAD_REFERENCES = run_dir / "extensions/medquad_references.json"
-    report = json.loads((run_dir / "experiments.json").read_text("utf-8"))
+    training_dir = training_dir or run_dir
+    diagnosis.ARTIFACT = training_dir / "ddxplus_best.joblib"
+    knowledge_base.MEDQUAD_REFERENCES = training_dir / "extensions/medquad_references.json"
+    report_path = training_dir / "experiments.json"
+    report = json.loads(report_path.read_text("utf-8-sig"))
     for name, dataset in datasets.items():
         if dataset.audit["input_sha256"] != report["datasets"][name]["audit"]["input_sha256"]:
             raise ValueError(f"Browser inputs differ from training inputs: {name}")
@@ -190,7 +192,7 @@ def serve(run_dir, *, all_rows=False, dialogues_only=False, dialogue_split="all"
                     "seed": SEED, "cases": cases, "dialogues": dialogues, "coverage": coverage,
                     "flask_testing": app.testing,
                     "inputs_sha256": {name: dataset.audit["input_sha256"] for name, dataset in datasets.items()},
-                    "training_report_sha256": sha256_file(run_dir / "experiments.json"),
+                    "training_report_sha256": sha256_file(report_path),
                     "model_sha256": sha256_file(diagnosis.ARTIFACT),
                     "model": model["model"], "enabled_pathologies": sorted(model["policy"]),
                     "launcher_sha256": sha256_file(Path(__file__)),
@@ -209,6 +211,7 @@ def serve(run_dir, *, all_rows=False, dialogues_only=False, dialogue_split="all"
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run_dir", type=Path)
+    parser.add_argument("--training-dir", type=Path, help="Reuse an existing training report and approved checkpoint")
     parser.add_argument("--source-age", action="store_true", help="Include the AGE column of each submitted DDXPlus record")
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--all", action="store_true", help="Send every eligible source row and existing dialogue")
@@ -219,4 +222,5 @@ if __name__ == "__main__":
     os.environ["DIAGNOSIS_MODEL"] = "auto"
     dialogue_split = "nlp_v3" if args.nlp_v3 else "nlp_v2" if args.nlp_v2 else "all"
     serve(args.run_dir.resolve(), all_rows=args.all, dialogues_only=args.dialogues_only or args.nlp_v2 or args.nlp_v3,
-          dialogue_split=dialogue_split, source_age=args.source_age)
+          dialogue_split=dialogue_split, source_age=args.source_age,
+          training_dir=args.training_dir.resolve() if args.training_dir else None)

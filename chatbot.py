@@ -131,11 +131,10 @@ def assess_case(conv, *, corroborate=True):
             "diagnosis": {"provider": "knowledge_base", "status": "shown",
                           "pattern": "high_measured_temperature", "action": "same_day"},
         }
-    excluded = set()
-    definitions = reported_definitions()
-    for code, report in conv.get("reported_conditions", {}).items():
-        if report["state"] in ACTIVE_REPORTS and code in definitions:
-            excluded.update([code, *definitions[code].get("related", ())])
+    # A condition reported as confirmed has its own card. A report or test
+    # result for one condition leaves the evidence for other patterns intact.
+    excluded = {code for code, report in conv.get("reported_conditions", {}).items()
+                if report["state"] in {"test_positive", "clinician_reported"}}
     inference = contextual_assessment(conv, excluded)
     if not corroborate or not inference or not inference["results"] or inference["priority"]:
         return inference
@@ -153,7 +152,9 @@ def assess_case(conv, *, corroborate=True):
 def detail_duration(text):
     """Keep ranges and colloquial units intact in answers about onset."""
     since_event = re.search(
-        r"\b(?:từ|tu) (?:lúc|luc) [^\W_][\w ]{0,40}? (?:đến|den|tới|toi) (?:giờ|gio)\b",
+        r"\b(?:(?:từ|tu) (?:lúc|luc) [^\W_][\w ]{0,40}?|"
+        r"(?<!từ )(?<!tu )(?:(?:hôm|hom|bữa|bua) (?:qua|trước|truoc|kia)|(?:tối|toi) qua|hồi sáng|hoi sang)) "
+        r"(?:đến|den|tới|toi) (?:(?:bây|bay) )?(?:giờ|gio|nay)\b",
         text, re.I,
     )
     if since_event:
@@ -304,14 +305,16 @@ def chat_intent(text):
                     r"(?:ma )?(?:toi|tui|minh|em) (?:vua |da |moi )?(?:ke|noi|bao))")
     if re.search(rf"\b(?:tom (?:tat|gon|luoc)|(?:ghi nhan|ghi lai|luu lai|nhac lai) {recap_object}|"
                  r"nay gio (?:toi|tui|minh|em) (?:da )?(?:ke|noi) (?:nhung )?gi)\b", text):
-        if not re.search(r"\b(?:la gi|trieu chung cua)\b", text):
+        own_signs = re.search(r"\btrieu chung cua (?:chinh )?(?:toi|tui|minh|em)\b", text)
+        if not re.search(r"\bla gi\b", text) and ("trieu chung cua" not in text or own_signs):
             return "summary"
     if any(term in text for term in ["nen lam gi","lam gi tiep","cham soc","can di kham","khi nao kham","uong thuoc","thuoc gi",
-                                      "can di bac si","tinh sao","lam sao bay gio","gio nen sao"]):
+                                      "can di bac si","tinh sao","lam sao bay gio","gio nen sao","nen lam sao","nen lam the nao"]):
         return "care"
     if re.fullmatch(r"(?:(?:vay )?gio|bay gio) (?:nen )?(?:lam )?sao(?: day| ta| vay| ha)?|roi sao nua", text):
         return "care"
     intro = r"(?:(?:vay(?: la)?|roi|the(?: thi)?|gio|bay gio|chot lai|nhu vay|tom lai|cuoi cung|rot cuoc) )*"
+    intro += r"(?:(?:voi|dua vao) (?:cac |nhung )?(?:dau hieu|trieu chung|thong tin) (?:nay|do)(?: thi)? )?"
     person = r"(?:toi|tui|minh|em)"
     suffix = r"(?: (?:vay|roi|day|ta|ban|ha|nhi|a|hem)){0,2}"
     question = (rf"(?:(?:{person} )?(?:(?:dang |co the )?(?:bi|bii|mac) (?:(?:benh|binh) )?(?:gi|sao)|"
@@ -536,7 +539,7 @@ def understand_automatic(text, conv, base=None):
         return base
     result=copy.deepcopy(base)
     intent = chat_intent(text)
-    if not base.get("mentions") and (intent != "symptoms" or detail_duration(text) or len(text.split()) < 3):
+    if not base.get("mentions") and (intent != "symptoms" or not base.get("unparsed_complaint") or len(text.split()) < 3):
         return result
     labels={code:state for state,field in FIELDS.items() for code in base.get(field,[])}
     from assertion_model import analyse
@@ -809,6 +812,11 @@ def next_question(conv, inference, language_suggestions=(), *, requested_assessm
     asked = conv["asked_questions"]
     known_questions = {key.removeprefix("field:symptom:") for key in asked}
     pending = conv.get("pending_question") or {}
+    active = visible_symptom_codes(conv["confirmed_symptoms"])
+    onsets_known = bool(active) and all(conv["facts"].get(code, {}).get("duration") for code in active)
+    if onsets_known and pending.get("field") == "duration":
+        pending = {}
+        conv["pending_question"] = None
     age_missing = age_scope(profile) == "unknown" and not profile.get("age_unavailable")
     if inference.get("priority"):
         conv["pending_question"] = None
@@ -915,7 +923,9 @@ def next_question(conv, inference, language_suggestions=(), *, requested_assessm
     for question in choices:
         field=question["field"]
         answered=bool(profile.get(field))
-        if field.startswith("symptom:"):
+        if field=="duration":
+            answered=answered or onsets_known
+        elif field.startswith("symptom:"):
             answered=question["symptom"] in conv["facts"]
         elif field=="associated_symptoms":
             answered=len(conv["facts"])>1

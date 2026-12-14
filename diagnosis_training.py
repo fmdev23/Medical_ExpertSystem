@@ -34,7 +34,8 @@ from diagnosis import DEMO_ANCHORS, TASK, rank_scores
 
 
 ARTIFACTS = ROOT / "artifacts"
-# Phạm vi đối chiếu web được giữ cố định khi huấn luyện lại.
+RESEARCH_ARTIFACTS = ARTIFACTS / "diagnosis-research"
+# Phạm vi ba nhãn cho phép thử đối chiếu lịch sử.
 WEB_DDX_LABELS = ("Bronchitis", "GERD", "Influenza")
 
 
@@ -241,15 +242,43 @@ def rules_baseline(cases):
             "accuracy_with_abstentions_as_errors": float(accuracy_score(expected, predictions))}
 
 
+def ddx_study_roles(splits):
+    train, validation, test = (splits[role] for role in ("train", "validation", "test"))
+
+    def keys(cases):
+        return ({case.row_id for case in cases}, {case.group for case in cases},
+                {fingerprint(case.features) for case in cases})
+
+    train_ids, train_groups, train_vectors = keys(train)
+    tuning, calibration = [], []
+    validation_groups = {}
+    for case in validation:
+        vector = fingerprint(case.features)
+        if case.row_id in train_ids or case.group in train_groups or vector in train_vectors:
+            continue
+        role = int(vector[-1], 16) % 2
+        if validation_groups.setdefault(case.group, role) != role:
+            raise ValueError("DDXPlus group maps to different validation roles")
+        (tuning if role else calibration).append(case)
+    used_ids, used_groups, used_vectors = keys(train + tuning + calibration)
+    final_test = [case for case in test if case.row_id not in used_ids and case.group not in used_groups
+                  and fingerprint(case.features) not in used_vectors]
+    roles = {"train": train, "tuning": tuning, "calibration": calibration, "test": final_test}
+    if not all(roles.values()):
+        raise ValueError("DDXPlus needs nonempty train, tuning, calibration and test roles")
+    return roles
+
+
 def run_ddx(dataset, families):
-    train, validation, test = (dataset.splits[split] for split in ("train", "validation", "test"))
+    roles = ddx_study_roles(dataset.splits)
+    train, tuning, calibration_cases, test = (roles[name] for name in ("train", "tuning", "calibration", "test"))
     fitted = {}
     results = []
     for name, family in families.items():
         print(f"[ddxplus] {name}: fitting", flush=True)
-        model, choice, trials = choose_variant(family, train, validation, augment=True)
+        model, choice, trials = choose_variant(family, train, tuning, augment=True)
         fitted[name] = model
-        partial_validation = evaluate_ddx(model, validation, "partial")
+        partial_validation = evaluate_ddx(model, tuning, "partial")
         results.append({"model": name, "validation_macro_f1": choice["macro_f1"],
                         "partial_validation_macro_f1": partial_validation.get("macro_f1"),
                         "selected_parameters": choice["parameters"], "fit_seconds": sum(t["fit_seconds"] for t in trials),
@@ -257,7 +286,7 @@ def run_ddx(dataset, families):
         print(f"[ddxplus] {name}: validation macro-F1 {choice['macro_f1']:.4f}", flush=True)
     winner = max(results, key=lambda item: item["validation_macro_f1"])["model"]
     best_model = fitted[winner]
-    calibration = select_demo_policy(best_model, validation)
+    calibration = select_demo_policy(best_model, calibration_cases)
     policy = {label: calibration[label] for label in WEB_DDX_LABELS if label in calibration}
     policy_report = evaluate_policy(best_model, test, policy)
     for result in results:
@@ -267,9 +296,12 @@ def run_ddx(dataset, families):
         result["chat_projection_test"] = evaluate_ddx(model, test, "dialogue")
     _, targets = inputs(test)
     baseline = metrics(targets, dummy_predictions(train, test), best_model.classes_)
-    report = {"selected_model": winner, "selection": "official validation macro-F1",
+    report = {"selected_model": winner, "selection": "full-evidence Macro-F1 on the tuning role",
               "models": results, "majority_baseline": baseline, "existing_rules_baseline": rules_baseline(test),
-              "demo_policy": {"validation_thresholds": policy, "test": policy_report,
+              "roles": {name: {"rows": len(cases), "ids_sha256": fingerprint([case.row_id for case in cases]),
+                               "groups_sha256": fingerprint(sorted({case.group for case in cases}))}
+                        for name, cases in roles.items()},
+              "demo_policy": {"scope": "research_only", "validation_thresholds": policy, "test": policy_report,
                               "minimum_validation_examples_per_label": 20,
                               "minimum_validation_accuracy_when_shown": 0.75,
                               "allowed_labels": WEB_DDX_LABELS, "enabled_labels": sorted(policy)}}
@@ -339,12 +371,15 @@ def atomic_output(path):
         temporary.unlink(missing_ok=True)
 
 
-def run_study(output_dir=ARTIFACTS):
+def run_study(output_dir=RESEARCH_ARTIFACTS):
     output_dir = Path(output_dir).resolve()
     started_at = datetime.now(timezone.utc)
     start = time.perf_counter()
     manifest = read_manifest()
     expected = [entry["id"] for entry in manifest["datasets"]]
+    targets = ["experiments.csv", "experiments.json", *(f"{name}_best.joblib" for name in expected)]
+    if any((output_dir / name).exists() for name in targets):
+        raise FileExistsError("Choose a new output directory to preserve existing research files")
     declared = [entry["id"] for entry in manifest["models"]]
     families = model_families()
     requirements = manifest["academic_requirements"]
@@ -377,7 +412,8 @@ def run_study(output_dir=ARTIFACTS):
             runner = run_ddx if dataset_id == "ddxplus" else run_grouped
             details, bundle = runner(dataset, families)
             path = output_dir / f"{dataset_id}_best.joblib"
-            identity = fingerprint([dataset.audit["input_sha256"], details["selected_model"], SEED])
+            identity = fingerprint([dataset.audit["input_sha256"], details["selected_model"], SEED,
+                                    details.get("roles"), details.get("saved_model_parameters")])
             bundle.update(task=TASK, dataset=dataset_id, model=details["selected_model"], run_id=identity)
             with atomic_output(path) as temporary:
                 joblib.dump(bundle, temporary, compress=3)

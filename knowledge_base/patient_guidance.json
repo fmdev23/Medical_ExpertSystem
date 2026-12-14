@@ -259,10 +259,10 @@
       ],
       "any": [
         "fever",
-        "high_fever",
-        "chills"
+        "high_fever"
       ],
       "supporting": [
+        "chills",
         "muscle_pain",
         "fatigue",
         "sore_throat"

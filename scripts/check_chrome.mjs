@@ -44,12 +44,13 @@ async function openSession(page, base, reload = false) {
   return response.json();
 }
 
-async function view(page) {
-  return page.evaluate(() => {
+async function view(page, { restoredUrgency = false } = {}) {
+  const { restoreNotice, ...state } = await page.evaluate(hasNotice => {
     const nodes = selector => Array.from(document.querySelectorAll(selector));
     const text = selector => nodes(selector).map(node => node.textContent);
     const tags = nodes('#symptom-tags .sym-tag, #denied-tags .sym-tag, #result-cards .result-card');
-    const reply = nodes('#messages .bot-bubble').at(-1);
+    const replies = nodes('#messages .bot-bubble');
+    const reply = replies.at(hasNotice ? -2 : -1);
     return {
       messages: text('#messages .user-bubble'),
       symptoms: text('#symptom-tags .sym-tag'),
@@ -59,8 +60,13 @@ async function view(page) {
         .map(node => node.textContent),
       status: document.querySelector('#statusText').textContent,
       links: Array.from(reply?.querySelectorAll('a') ?? [], link => link.href),
+      restoreNotice: hasNotice ? replies.at(-1)?.textContent : null,
     };
-  });
+  }, restoredUrgency);
+  if (restoredUrgency) {
+    assert.match(restoreNotice ?? '', /cảnh báo cần ưu tiên đánh giá y tế/);
+  }
+  return state;
 }
 
 async function submit(page, base, message, index) {
@@ -105,7 +111,7 @@ async function checkSessionControls(page, base, caseState, screenshotDir) {
   const restored = await openSession(page, base, true);
   await page.waitForFunction(count => document.querySelectorAll('#messages .user-bubble').length === count,
     caseState.messages.length);
-  assert.deepEqual(await view(page), caseState);
+  assert.deepEqual(await view(page, { restoredUrgency: restored.urgent }), caseState);
   assert.equal(restored.turn, caseState.messages.length);
   const sidebar = page.locator('#sidebarCollapseBtn');
   await sidebar.click();
@@ -202,11 +208,13 @@ async function main() {
   const [directory, ...flags] = process.argv.slice(2);
   const scopes = ['--all', '--dialogues-only', '--nlp-v2', '--nlp-v3'];
   const adultArgs = flags.filter(flag => /^--adult-age=(?:[1-9]\d|1[01]\d|120)$/.test(flag));
+  const trainingArgs = flags.filter(flag => /^--training-dir=.+$/.test(flag));
   const explicitAdultAge = adultArgs.length ? Number(adultArgs[0].split('=')[1]) : null;
-  if (!directory || flags.some(flag => ![...scopes, '--headed', '--source-age', ...adultArgs].includes(flag))
+  if (!directory || flags.some(flag => ![...scopes, '--headed', '--source-age', ...adultArgs, ...trainingArgs].includes(flag))
+      || trainingArgs.length > 1
       || adultArgs.length > 1 || (explicitAdultAge !== null && explicitAdultAge < 18)
       || flags.filter(flag => scopes.includes(flag)).length > 1) {
-    throw new Error('Usage: node scripts/check_chrome.mjs <training-output-dir> [--all | --dialogues-only | --nlp-v2 | --nlp-v3] [--headed] [--source-age] [--adult-age=30]');
+    throw new Error('Usage: node scripts/check_chrome.mjs <output-dir> [--training-dir=PATH] [--all | --dialogues-only | --nlp-v2 | --nlp-v3] [--headed] [--source-age] [--adult-age=30]');
   }
   const runDir = resolve(directory);
   const all = flags.includes('--all');
@@ -221,6 +229,7 @@ async function main() {
   const playwrightVersion = require(join(playwrightPath, 'package.json')).version;
   const startedAt = new Date().toISOString();
   const scriptArgs = ['-B', '-u', '-m', 'scripts.chrome_source_cases', runDir];
+  if (trainingArgs.length) scriptArgs.push(...trainingArgs);
   if (flags.includes('--source-age')) scriptArgs.push('--source-age');
   if (all) scriptArgs.push('--all');
   if (dialoguesOnly) scriptArgs.push(nlpV2 ? '--nlp-v2' : nlpV3 ? '--nlp-v3' : '--dialogues-only');
@@ -344,7 +353,9 @@ async function main() {
       console.log('Source factual projection: ' + checked.filter(item => item.source_matches).length + '/' + checked.length);
       console.log('DDXPlus cross-checks shown: ' + checked.filter(item => item.model_used).length);
       console.log('Assertion errors: ' + checked.filter(item => item.error).length);
-      if (!sessionChecks || !checked.some(item => item.model_used)
+      const shown = checked.some(item => item.model_used);
+      const expectsModelOutput = status.disease_model_status !== 'research_only';
+      if (!sessionChecks || shown !== expectsModelOutput
           || checked.some(item => item.error || !item.source_matches)) process.exitCode = 1;
     }
     if (dialogues.length) {

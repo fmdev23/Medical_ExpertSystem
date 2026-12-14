@@ -1,7 +1,8 @@
 """Conversation facts; explicit latest assertions override earlier states."""
 import re
 import unicodedata
-from nlp import assertion_clauses, extract_symptoms_with_context, factual_text, fold_assertions, symptoms_to_vietnamese
+from nlp import (DIFFICULTY_SWALLOWING, assertion_clauses, extract_symptoms_with_context, factual_text,
+                 fold_assertions, reports_normal_swallowing, symptoms_to_vietnamese)
 
 
 REPORT_STATES = {
@@ -15,9 +16,17 @@ REPORT_STATES = {
 }
 ACTIVE_REPORTS = {"reported", "suspected", "test_positive", "clinician_reported", "test_negative"}
 FACT_STATE_LABELS = {"present": "Đang có", "absent": "Không có", "resolved": "Đã hết", "unknown": "Chưa rõ"}
+SHORT_TEST_RESULT = re.compile(
+    r"\s*(?:(?:toi|tui|minh|em) )?(?:(?:test|xet nghiem|que thu) )?(?:len |ra )?"
+    r"(?:duong tinh|am tinh|(?:2|hai) vach)(?: roi)?\s*"
+)
 
 
-def reported_condition_updates(text, conv, definitions):
+def test_result_fragment(text):
+    return bool(SHORT_TEST_RESULT.fullmatch(dialogue_phrase(text)))
+
+
+def reported_condition_updates(text, conv, definitions, *, allow_reference=True):
     """Capture what the user says about a condition and its evidence separately."""
     clean = condition_terms(text, definitions)
     folded = re.sub(r"[-‐‑–—]", " ", fold_assertions(re.sub(r"\bvì\b", ",", clean, flags=re.I)))
@@ -54,17 +63,17 @@ def reported_condition_updates(text, conv, definitions):
             continue
         if len(matched) > 1 and state in {"test_positive", "test_negative", "clinician_reported"}:
             continue  # One result may not refer to every condition mentioned in this clause.
-        short_test = re.fullmatch(r"\s*(?:(?:toi|tui|minh|em) )?(?:(?:test|xet nghiem|que thu) )?(?:len |ra )?"
-                                  r"(?:duong tinh|am tinh|(?:2|hai) vach)(?: roi)?\s*", clause)
+        short_test = SHORT_TEST_RESULT.fullmatch(clause)
         short_clinician = re.fullmatch(r"\s*(?:(?:toi|tui|minh|em) )?(?:da )?(?:duoc chan doan|"
                                        r"bac si (?:xac nhan|chan doan))(?: roi)?\s*", clause)
-        if not matched and not is_question and ((state in {"test_positive", "test_negative"} and short_test)
-                                                or (state == "clinician_reported" and short_clinician)):
+        if allow_reference and not matched and not is_question and (
+                (state in {"test_positive", "test_negative"} and short_test)
+                or (state == "clinician_reported" and short_clinician)):
             if pending in definitions:
                 matched = [pending]
             else:
                 active = [code for code, report in conv.get("reported_conditions", {}).items()
-                          if report["state"] in ACTIVE_REPORTS]
+                          if report["state"] in ACTIVE_REPORTS and report["turn"] == conv["turn_count"] - 1]
                 if len(active) == 1:
                     matched = active
         for code in matched:
@@ -100,7 +109,7 @@ def new_conversation():
     return {"confirmed_symptoms": [], "denied_symptoms": [], "resolved_symptoms": [],
             "intensities": {}, "mention_counts": {}, "turn_count": 0,
             "asked_questions": [], "pending_question": None, "facts": {}, "unknown_symptoms": [],
-            "method": "auto", "profile": {}, "messages": [], "reported_conditions": {}}
+            "method": "auto", "profile": {}, "messages": [], "reported_conditions": {}, "last_results": []}
 
 
 def dialogue_phrase(text):
@@ -261,6 +270,11 @@ def understand_turn(text, conv, method="dictionary", *, excluded_terms=(), allow
         if analysis["status"]!="ready":
             return {"confirmed":[],"denied":[],"resolved":[],"unknown":[],"intensities":{},"model_error":analysis["status"]}
         result=analysis["extraction"]
+    if (DIFFICULTY_SWALLOWING in conv["confirmed_symptoms"]
+            and not any(DIFFICULTY_SWALLOWING in result.get(field, ()) for field in ("confirmed", "denied", "resolved"))
+            and reports_normal_swallowing(text)):
+        result["unknown"] = [code for code in result.get("unknown", ()) if code != DIFFICULTY_SWALLOWING]
+        result.setdefault("resolved", []).append(DIFFICULTY_SWALLOWING)
     codes=[code for field in SHORT_ANSWERS for code in result.get(field,[])]
     if short and pending["symptom"] not in codes:
         result.setdefault(short,[]).append(pending["symptom"])
@@ -380,6 +394,8 @@ def merge_facts(conv, result):
                     item["frequency"] = mention["frequency"]
                 if state == "present" and mention.get("quality"):
                     item["quality"] = mention["quality"]
+                if state == "present" and "persistent_on_standing" in mention:
+                    item["persistent_on_standing"] = mention["persistent_on_standing"]
                 if state == "present" and mention.get("implied_by"):
                     item["implied_by"] = mention["implied_by"]
                 if state == "resolved" and mention.get("ended_at"):

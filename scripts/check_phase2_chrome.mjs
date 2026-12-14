@@ -19,9 +19,14 @@ const releaseSuite = scenarios.every(scenario => scenario.objective);
 const status = await (await fetch(base + '/api/status')).json();
 assert.equal(status.diagnostic_reasoning_version, 'phase2');
 const modelDisabled = process.env.DIAGNOSIS_MODEL === 'disabled';
-assert.equal(status.disease_model?.model ?? null, modelDisabled ? null : 'bernoulli_nb');
+const expectedModelState = process.env.YAI_EXPECT_MODEL_STATE;
+if (expectedModelState) assert.equal(status.disease_model_status, expectedModelState);
+const modelAvailable = !modelDisabled && (!expectedModelState || ['ready', 'research_only'].includes(expectedModelState));
+assert.equal(status.disease_model?.model ?? null, modelAvailable ? 'bernoulli_nb' : null);
 const configuration = (await (await fetch(base + '/api/providers/status')).json()).chat;
-assert.equal(configuration.provider, 'disabled');
+const expectedProvider = process.env.YAI_EXPECT_QA_PROVIDER || 'disabled';
+assert.ok(['disabled', 'lmstudio'].includes(expectedProvider));
+assert.equal(configuration.provider, expectedProvider);
 assert.equal(configuration.cloud_chat, false);
 const { chromium } = createRequire(import.meta.url)(process.env.YAI_PLAYWRIGHT_PATH || 'playwright');
 const headless = process.env.YAI_BROWSER_HEADLESS === '1';
@@ -62,6 +67,7 @@ try {
         assert.equal((await page.evaluate(() => requestJSON('/api/case'))).turn, 0);
         await input.fill('');
       }
+      let visibleFrom = 0;
       for (const [index, row] of scenario.turns.entries()) {
         let loading;
         if (row.check_loading) {
@@ -91,16 +97,18 @@ try {
         assert.deepEqual(entry.results, saved.results, 'Nhận định SSE/JSON và SQLite');
         assert.deepEqual(entry.meta.pending_question ?? null, followup, 'Pending SSE/JSON và SQLite');
         assert.deepEqual(entry.meta.dialogue ?? null, saved.dialogue ?? null, 'Hành động và trạng thái tạm dừng');
+        assert.deepEqual(entry.meta.reported_conditions, saved.reported_conditions, 'Thông tin bệnh được báo');
         const showFollowup = !entry.meta.urgent && !saved.dialogue?.pending_paused && followup?.kind === 'differential';
         assert.equal(await page.locator('#followupPanel').isVisible(), showFollowup, 'Hiển thị câu hỏi đang hoạt động');
         const screen = await view(page);
-        assert.deepEqual(screen.messages, scenario.turns.slice(0, index + 1).map(turn => turn.text));
+        assert.deepEqual(screen.messages, scenario.turns.slice(visibleFrom, index + 1).map(turn => turn.text));
         assert.deepEqual(screen.results, saved.results.map(result => result.name_vi));
         const tags = (id) => page.locator('#' + id + '-tags .sym-tag').allTextContents();
         assert.deepEqual(screen.symptoms, saved.symptoms.map(name => 'Có: ' + name));
         assert.deepEqual(screen.denied, saved.denied.map(name => 'Không: ' + name));
         assert.deepEqual(await tags('resolved'), saved.resolved.map(name => 'Đã hết: ' + name));
         assert.deepEqual(await tags('unknown'), saved.unknown.map(name => 'Chưa rõ: ' + name));
+        assert.deepEqual(await tags('reported'), saved.reported_conditions.map(item => item.name + ' · ' + item.label));
         const observation = { id: scenario.id, turn: index + 1, text: row.text,
           answer: { ...entry.meta, reply: entry.reply, results: entry.results },
           saved: releaseSuite ? saved : { facts, profile, followup, urgent }, transport: entry.transport, ms };
@@ -109,9 +117,13 @@ try {
           if (loadingChecked) observation.ui.loading_checked = true;
           if (row.browser_reload) {
             const restored = await openSession(page, base, true);
-            await page.waitForFunction(count => document.querySelectorAll('#messages .user-bubble').length === count, index + 1);
+            const restoredTurns = saved.messages.filter(item => item.role === 'user').length;
+            visibleFrom = index + 1 - restoredTurns;
+            await page.waitForFunction(count => document.querySelectorAll('#messages .user-bubble').length === count, restoredTurns);
             assert.deepEqual(restored, saved, 'Khôi phục hồ sơ sau khi tạm dừng');
-            assert.deepEqual(await view(page), screen);
+            await page.waitForFunction(label => document.getElementById('statusText').textContent === label, screen.status);
+            assert.deepEqual(await view(page, { restoredUrgency: restored.urgent }),
+              { ...screen, messages: screen.messages.slice(-restoredTurns) });
             assert.equal(await page.locator('#followupPanel').isVisible(), showFollowup);
             observation.ui.reloaded = true;
             await page.screenshot({ path: join(dir, scenario.id + '-restored.png') });
@@ -184,6 +196,14 @@ try {
         await isolated.getByText('Kết nối bị gián đoạn.', { exact: false }).last().waitFor();
         assert.deepEqual((await view(isolated)).results, []);
         assert.equal((await view(isolated)).status, 'Cảnh báo cho người được nhắc');
+        if (scenario.retry_after_disconnect) {
+          assert.equal(await isolated.locator('#userInput').inputValue(), 'Con tui ho ra máu, còn tui vẫn ho.');
+          const duplicate = isolated.waitForResponse(response => response.url() === base + '/api/chat');
+          await isolated.locator('#sendBtn').click();
+          assert.equal((await duplicate).status(), 409);
+          await isolated.waitForFunction(() => !document.getElementById('sendBtn').disabled);
+          assert.deepEqual((await view(isolated)).messages, ['Tui 29 tuổi, bị sốt, ho, đau cơ và ớn lạnh.', 'Con tui ho ra máu, còn tui vẫn ho.']);
+        }
         const afterPause = await openSession(isolated, base, true);
         assert.equal(afterPause.turn, 2);
         assert.equal(afterPause.safety.urgent, true);
@@ -199,7 +219,8 @@ try {
         }
         sessionControls = { ...(scenario.turns.length > 30 ? { restored: true, retained_user_turns: 30 }
           : await checkSessionControls(page, base, await view(page), dir)),
-          tabs_isolated: true, interrupted_request_did_not_modify_case: true, stale_results_hidden_before_done: true };
+          tabs_isolated: true, interrupted_request_did_not_modify_case: true, stale_results_hidden_before_done: true,
+          ...(scenario.retry_after_disconnect ? { replay_did_not_duplicate_turn: true } : {}) };
       }
     } finally {
       await context.close();

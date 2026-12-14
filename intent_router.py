@@ -21,7 +21,7 @@ def emotion_kind(phrase):
         return "lonely"
     if (re.search(r"\b(?:buon(?! (?:non|oi|ngu|tieu|di ngoai|di cau|cuoi))|chan qua|chan nan|ap luc|stress|"
                   r"so qua|lo qua|nang long|long (?:thay )?nang (?:qua|triu))\b", phrase)
-            or re.search(r"\b(?:toi|tui|minh|em) (?:dang |thay )?(?:rau|lo (?:vi|chuyen|lam|cho))\b", phrase)
+            or re.search(r"\b(?:toi|tui|minh|em) (?:dang |thay |lai )?(?:rau|lo (?:vi|chuyen|vu|lam|cho))\b", phrase)
             or re.search(r"\b(?:hoi |rat |dang )lo(?: lang)?(?=\s*(?:[,;.!?]|$)| (?:khong|chua) biet\b)", phrase)
             or mental_health_concern(phrase)):
         return "feelings"
@@ -55,6 +55,8 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
                       r"thoi tiet|da banh|bong da|doi bong|giai toan|xem phim)\b", phrase)
     weather = re.search(r"\b(?:troi|ngoai (?:kia|troi|duong)) (?:co |dang |sap |con |se |van )?"
                         r"(?:mua|nang|nong|lanh|co gio|ram|nhieu may)\b", phrase)
+    if not weather and re.match(r"^troi (?:o|tren|tai) .{1,45} (?:co|sap|se) mua (?:khong|hong)\b", phrase):
+        weather = True
     if (aside or weather) and not (has_physical or changes):
         return "off_topic", "off_topic"
     if not (has_physical or changes or feeling) and re.fullmatch(
@@ -65,7 +67,9 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
         return "casual", "pause"
     if not has_physical and not changes:
         if re.fullmatch(r"(?:da[, ]+)?(?:(?:xin |tam biet |xin tam biet )?chao(?: (?:tam biet|ban|nha|nhe|buoi sang))?"
-                        r"(?: nghen)?(?:[, ]+(?:ban )?dang lam gi(?: vay)?)?|"
+                        r"(?: nghen)?(?:[, ]+(?:(?:ban )?dang lam gi(?: vay)?|"
+                        r"(?:(?:toi|tui|minh|em) )?(?:muon )?hoi (?:chut|ti|mot (?:chut|cau))"
+                        r"(?: (?:duoc|dang)(?: (?:khong|hong))?)?))?|"
                         r"tam biet(?: ban)?|hi|hello|hey|start|(?:hom nay |bua nay |nay )?ban (?:co )?khoe (?:khong|hong))", phrase):
             return "casual", "farewell" if "biet" in phrase else "greeting"
         if re.search(r"\b(?:tam chuyen|tro chuyen|vui (?:lam|qua|ghe)|cuoi (?:muon )?chet|chet cuoi)\b", phrase):
@@ -275,6 +279,8 @@ def side_reply(conv, text, detail):
         return "Ừ, mình nghe đây. Bạn cứ kể tiếp khi sẵn sàng nhé."
     if detail == "confirm_reference" and conv.get("pending_question"):
         return "Ý bạn là câu mình hỏi lúc trước, hay chuyện mình vừa nói? Bạn nói rõ thêm một chút nhé."
+    if detail == "condition_reference":
+        return "Kết quả bạn vừa nói là của xét nghiệm nào? Bạn có thể cho mình tên xét nghiệm hoặc bệnh đang được kiểm tra."
     if detail == "vague":
         if conv.get("last_dialogue_move") == "vague":
             return "Bạn có thể nói về cảm giác trong lòng, hoặc chỉ vị trí khó chịu nếu là chuyện cơ thể."

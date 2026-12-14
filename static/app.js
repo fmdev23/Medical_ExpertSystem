@@ -1,9 +1,10 @@
 /* Conversation display and explicit research tools. */
 let sidebarOpen=false, activeController=null, requestVersion=0, resetting=false, lastStatus='Đang hoạt động';
+let retryTurn=null, caseReady;
 const byId=id=>document.getElementById(id);
+const newId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)), b=>b.toString(16).padStart(2,'0')).join('');
 // sessionStorage survives reload; a duplicated tab may inherit its contents.
 async function claimTab(){
-  const newId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)), b=>b.toString(16).padStart(2,'0')).join('');
   let id=sessionStorage.getItem('yai-tab') || newId();
   if(navigator.locks){
     while(!await new Promise((ready,reject)=>navigator.locks.request('yai-tab-'+id,{ifAvailable:true},lock=>{
@@ -64,7 +65,13 @@ function updateProcessing(data){
   lastStatus=data.diagnosis?.action==='same_day'?'Nên đi khám trong ngày':label||'AI đang hỗ trợ';
 }
 function updateSafety(data){
-  if (!(data.safety?.urgent ?? data.urgent)) return false;
+  if (!(data.safety?.urgent ?? data.urgent)){
+    const review=data.safety?.review||[];
+    if(review.length)lastStatus=review.some(item=>item.action==='same_day')?'Nên đi khám trong ngày':'Nên liên hệ cơ sở y tế';
+    else if(data.safety?.other_person_review?.length)lastStatus=data.safety.other_person_review.some(item=>item.action==='same_day')?
+      'Người được nhắc nên đi khám trong ngày':'Người được nhắc nên liên hệ cơ sở y tế';
+    return false;
+  }
   const other = Boolean(data.safety?.other_person_flags?.length);
   const self = Boolean(data.safety?.self_flags?.length) || !other;
   lastStatus = self && other ? 'Cảnh báo cho bạn và người được nhắc' :
@@ -121,8 +128,10 @@ async function resetChat(){
   activeController?.abort();activeController=null;
   byId('sendBtn').disabled=true;setStatus('Đang làm mới');
   try{
+    await caseReady;
     const res=await tabFetch('/api/reset',{method:'POST'});if(!res.ok)throw new Error();
     if(version!==requestVersion)return;
+    retryTurn=null;
     byId('messages').replaceChildren();byId('userInput').value='';autoResize(byId('userInput'));updateFacts({});updateResults([]);updateFollowup(null);
     appendMessage('bot','Đã làm mới. Bạn hãy mô tả triệu chứng hiện tại.');closeSidebar();lastStatus='Đang hoạt động';setStatus(lastStatus);
   }catch(_){
@@ -134,6 +143,9 @@ async function resetChat(){
 }
 async function sendMessage(){
   const text=byId('userInput').value.trim();if(!text||byId('sendBtn').disabled)return;
+  const isRetry=retryTurn?.text===text;
+  const turnId=isRetry?retryTurn.id:newId();
+  retryTurn={text,id:turnId};
   const version=++requestVersion;
   activeController?.abort();
   const controller = new AbortController();
@@ -144,7 +156,13 @@ async function sendMessage(){
     timedOut = true;
     controller.abort();
   }, 10000);
-  byId('userInput').value='';autoResize(byId('userInput'));byId('sendBtn').disabled=true;appendMessage('user',text);loading(true);setStatus('Đang xử lý');
+  function restoreDraft(){
+    const input=byId('userInput');
+    if(!input.value){input.value=text;autoResize(input);}
+  }
+  byId('userInput').value='';autoResize(byId('userInput'));byId('sendBtn').disabled=true;
+  if(!isRetry)appendMessage('user',text);
+  loading(true);setStatus('Đang xử lý');
   const accept=data=>{
     if(version!==requestVersion)return;
     if(data.type==='meta'){
@@ -156,7 +174,8 @@ async function sendMessage(){
     if(data.type==='done'&&!safetyActive)updateResults(data.results||[]);
   };
   try{
-    const response=await tabFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text}),signal:controller.signal});
+    await caseReady;
+    const response=await tabFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text,turn_id:turnId}),signal:controller.signal});
     if(response.headers.get('content-type')?.includes('text/event-stream')){
       const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
       let completed = false;
@@ -174,7 +193,18 @@ async function sendMessage(){
       if (!completed) throw new Error('Incomplete chat response');
     }else{
       const data=await response.json();if(version!==requestVersion)return;
-      if(!response.ok){appendMessage('bot',data.reply||'Yêu cầu chưa thực hiện được. Vui lòng thử lại.');return;}
+      if(!response.ok){
+        if(['duplicate_turn','session_reset','concurrent_turn'].includes(data.error)){
+          await restoreCase(data.error==='session_reset');
+          if(version!==requestVersion)return;
+          retryTurn=null;
+          if(data.error!=='duplicate_turn'){restoreDraft();appendMessage('bot',data.reply);}
+        }else{
+          restoreDraft();
+          appendMessage('bot',data.reply||'Yêu cầu chưa thực hiện được. Vui lòng thử lại.');
+        }
+        return;
+      }
       if(data.intent==='reset'){byId('messages').replaceChildren();updateFacts({});updateResults([]);updateFollowup(null);lastStatus='Đang hoạt động';}
       updateProcessing(data.processing);
       const urgent=updateSafety(data);
@@ -184,10 +214,15 @@ async function sendMessage(){
       }
       if(!urgent)updateResults(data.results||[]);
     }
+    if(version===requestVersion){
+      retryTurn=null;
+      if(isRetry)await restoreCase();
+    }
   } catch (error) {
     if (version === requestVersion) {
-      if (timedOut) appendMessage('bot', 'Chưa nhận được phản hồi sau 10 giây. Hãy tải lại trang để kiểm tra lượt vừa gửi.');
-      else if (error.name !== 'AbortError') appendMessage('bot', 'Kết nối bị gián đoạn. Hãy tải lại trang để kiểm tra lượt vừa gửi.');
+      restoreDraft();
+      if (timedOut) appendMessage('bot', 'Chưa nhận được phản hồi sau 10 giây. Bạn có thể gửi lại.');
+      else if (error.name !== 'AbortError') appendMessage('bot', 'Kết nối bị gián đoạn. Bạn có thể gửi lại.');
     }
   } finally {
     clearTimeout(deadline);
@@ -212,7 +247,7 @@ function updateFollowup(question,dialogue){
   byId('followupText').textContent=question?.text||'';
   byId('followupReason').textContent=question?.reason||'';
 }
-async function restoreCase(){
+async function restoreCase(replaceEmpty=false){
   if(resetting)return;
   const version=requestVersion;
   try{
@@ -220,7 +255,7 @@ async function restoreCase(){
     updateFacts(data);updateProcessing(data.processing);
     if(!updateSafety(data)){updateResults(data.results||[]);updateFollowup(data.followup,data.dialogue);}
     setStatus(lastStatus);
-    if(data.messages?.length){byId('messages').replaceChildren();for(const message of data.messages)appendMessage(message.role==='user'?'user':'bot',message.content);}
+    if(data.messages?.length || replaceEmpty){byId('messages').replaceChildren();for(const message of data.messages || [])appendMessage(message.role==='user'?'user':'bot',message.content);}
     if(data.urgent)appendMessage('bot','Phiên trước có cảnh báo cần ưu tiên đánh giá y tế. Nếu dấu hiệu vẫn đang xảy ra, không chờ kết quả đối chiếu của ứng dụng.');
   }
   catch(_){if(version===requestVersion)setStatus('Chưa tải được phiên. Bạn có thể thử làm mới.');}
@@ -232,4 +267,5 @@ async function downloadSummary(){
 byId('summaryBtn').addEventListener('click',downloadSummary);
 if(typeof document.querySelectorAll==='function')document.querySelectorAll('[data-answer]').forEach(button=>button.addEventListener('click',()=>insertAnswer(button.dataset.answer)));
 function insertAnswer(answer){byId('userInput').value=answer;sendMessage();}
-if(typeof window.addEventListener==='function')window.addEventListener('pageshow',restoreCase);
+caseReady=restoreCase();
+window.addEventListener('pageshow',event=>{if(event.persisted)caseReady=restoreCase();});

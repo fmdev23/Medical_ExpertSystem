@@ -339,15 +339,15 @@ def audit_vibiomir(query_path, links_path):
     hosts = Counter()
     for row in parquet_rows(links_path, ["id", "url"]):
         links += 1
+        url = row["url"]
         try:
-            parsed = urlsplit(row["url"])
-            host = parsed.hostname
-        except (ValueError, TypeError):
-            host = None
-        if not host or parsed.scheme not in {"http", "https"}:
+            parsed = urlsplit(url) if isinstance(url, str) else None
+        except ValueError:
+            parsed = None
+        if not parsed or parsed.scheme not in {"http", "https"} or not parsed.hostname:
             invalid += 1
         else:
-            hosts[host] += 1
+            hosts[parsed.hostname] += 1
     if queries != 1200 or links != 1220598:
         raise ValueError(f"Unexpected ViBioMIR release counts: queries={queries}, URLs={links}")
     print(f"[vibiomir] {queries} queries, {links} links, {matched} queries match current topics", flush=True)

@@ -36,25 +36,27 @@ def load_environment(path=None):
 
 load_environment()
 
-from flask import Flask, Response, has_request_context, jsonify, render_template, request, session
+from flask import Flask, Response, g, has_request_context, jsonify, render_template, request, session
 from flask.sessions import SecureCookieSessionInterface
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 from werkzeug.exceptions import HTTPException
 from conversation import (
     FACT_STATE_LABELS, age_scope, age_statement, bowel_observation, dialogue_move, merge_facts, new_conversation, progress_symptom,
     reported_condition_updates, reported_condition_views, short_answer_state, understand_turn, unresolved_conflicts,
-    visible_fact_items,
+    test_result_fragment, visible_fact_items,
 )
 from chatbot import (FIELDS, INFORMATIONAL_INTENTS, assess_case, chat_intent, compose_reply, contextual_assessment,
                      dialogue_reply, duration_answer, duration_kind, episode_answer, focus_reply, guidance, next_question, remember, reported_definitions, symptom_times,
                      swallowing_pain_reply, temperature_needed, understand_automatic, update_profile)
-from diagnosis import local_model
-from diagnosis_data import DEMO_LABELS
+from diagnosis import local_model, model_availability
+from diagnosis_data import DDX_SOURCE, DEMO_LABELS
 from intent_router import emotion_kind, route_turn, side_reply
 from knowledge_base import get_knowledge_status
 from medical_entities import original_annotations, report_entities
 from nlp import (DIFFICULTY_SWALLOWING, SWALLOWING_PAIN, extract_symptoms_with_context, factual_text, fold_text, format_temperature, split_subject_views,
                  swallowing_difficulty_state, symptoms_to_vietnamese, visible_symptom_codes)
-from safety import assess_safety, emergency_reply, safety_check_is_current, safety_report
+from safety import (assess_safety, emergency_reply, medical_review, medical_review_reply, review_action,
+                    safety_check_is_current, safety_report)
 from storage import Store
 
 app = Flask(__name__)
@@ -67,12 +69,19 @@ class TabSessions(SecureCookieSessionInterface):
         tab = request.headers.get("X-YAI-Tab", "") if has_request_context() else ""
         return name + "_" + tab if re.fullmatch(r"[a-f0-9]{32}", tab) else name
 
+    def get_signing_serializer(self, app):
+        if app.secret_key:
+            return super().get_signing_serializer(app)
+        return URLSafeTimedSerializer(get_store().signing_key, salt=self.salt, serializer=self.serializer,
+                                      signer_kwargs={"key_derivation": self.key_derivation,
+                                                     "digest_method": self.digest_method})
+
 
 app.session_interface = TabSessions()
 configured_secret = os.environ.get("SECRET_KEY")
 if os.environ.get("APP_ENV") == "production" and not configured_secret:
     raise RuntimeError("SECRET_KEY must be configured for production")
-app.config.update(SECRET_KEY=configured_secret or secrets.token_hex(32),
+app.config.update(SECRET_KEY=configured_secret,
                   MAX_CONTENT_LENGTH=16_384, SESSION_COOKIE_HTTPONLY=True,
                   SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=os.environ.get("APP_ENV") == "production",
                   STORE_PATH=os.environ.get("YAI_STORE_PATH", str(Path(__file__).parent / ".runtime" / "yai.sqlite3")))
@@ -80,6 +89,16 @@ _store_cache = {}
 _store_lock = threading.Lock()
 _rates = defaultdict(deque)
 _rate_lock = threading.Lock()
+
+
+class ConcurrentTurn(Exception):
+    pass
+
+
+class ClosedConversation(Exception):
+    pass
+
+
 def get_store():
     path = app.config["STORE_PATH"]
     with _store_lock:
@@ -93,7 +112,6 @@ def get_session_data():
         # A signed pre-Phase-1 session can be adopted by exactly one tab on upgrade.
         legacy = request.cookies.get(app.config["SESSION_COOKIE_NAME"])
         if legacy and (tab := request.headers.get("X-YAI-Tab")):
-            from itsdangerous import BadSignature
             try:
                 old = app.session_interface.get_signing_serializer(app).loads(
                     legacy, max_age=int(app.permanent_session_lifetime.total_seconds()))
@@ -102,13 +120,40 @@ def get_session_data():
             except BadSignature:
                 pass
         session.setdefault("sid", secrets.token_urlsafe(32))
-    conv = get_store().load(session["sid"]) or new_conversation()
+    conv, g.session_token = get_store().snapshot(session["sid"])
+    if conv and conv.get("_reset"):
+        if request.method == "POST":
+            raise ClosedConversation
+        session["sid"] = secrets.token_urlsafe(32)
+        conv, g.session_token = None, None
+    conv = conv or new_conversation()
+    conv.setdefault("last_results", [])
     if not conv.get("pending_question"):
         conv.pop("pending_paused", None)
         conv.pop("pending_topics", None)
     if conv.get("last_results") and age_scope(conv["profile"]) != "adult":
         conv["last_results"] = []
         conv["processing"] = {"diagnosis": {"provider": "not_requested", "status": "age_ineligible"}}
+    processing = conv.get("processing", {})
+    historical = processing.get("diagnosis", {})
+    if historical.get("provider") == "local_diagnosis_model" and model_availability()[1] != "ready":
+        conv["last_results"] = [
+            {**result, "sources": [source for source in result.get("sources") or [] if source.get("url") != DDX_SOURCE]}
+            for result in conv.get("last_results", []) if result.get("score_type") != "research_model_rank"
+        ]
+        processing["diagnosis"] = {**{key: historical[key] for key in ("pattern", "action") if key in historical},
+                                   "provider": "knowledge_base",
+                                   "status": "shown" if conv["last_results"] else "insufficient_evidence"}
+        if processing.get("response_provider") == "local_diagnosis_model":
+            processing["response_provider"] = "knowledge_base"
+    if not {"fever", "high_fever"}.intersection(conv["confirmed_symptoms"]):
+        results = conv.get("last_results", [])
+        current = [result for result in results if result["disease"] != "influenza"]
+        if current != results:
+            conv["last_results"] = current
+            conv.pop("reply_context", None)
+            processing["diagnosis"] = {"provider": "knowledge_base",
+                                       "status": "shown" if current else "insufficient_evidence"}
     return conv
 
 
@@ -116,7 +161,8 @@ def save_session(conv):
     if not conv.get("pending_question"):
         conv.pop("pending_paused", None)
         conv.pop("pending_topics", None)
-    get_store().save(session["sid"], conv)
+    if not get_store().save_if_current(session["sid"], conv, g.session_token):
+        raise ConcurrentTurn
 
 
 def dialogue_outcome(conv, action):
@@ -140,7 +186,8 @@ def safety_view(conv):
     self_flags = conv.get("safety_flags", [])
     other_flags = conv.get("last_other_flags", [])
     return {"urgent": bool(conv.get("urgent") or other_flags), "flags": sorted(set(self_flags + other_flags)),
-            "self_flags": self_flags, "other_person_flags": other_flags, "review_status": "research_unvalidated"}
+            "self_flags": self_flags, "other_person_flags": other_flags, "review_status": "research_unvalidated",
+            "review": medical_review(conv), "other_person_review": conv.get("last_other_review", [])}
 
 
 def detect_intent(text):
@@ -214,7 +261,28 @@ def chat():
     if intent == "reset":
         clear_session()
         return jsonify(reply="Đã làm mới hội thoại. Bạn hãy mô tả triệu chứng hiện tại.", intent="reset", symptoms=[], denied=[], resolved=[], results=[], turn=0)
+    turn_id = data.get("turn_id")
+    if turn_id is not None and (not isinstance(turn_id, str) or not re.fullmatch(r"[a-f0-9]{32}", turn_id)):
+        return jsonify(error="invalid_turn_id", reply="Mã lượt hội thoại không hợp lệ."), 400
+    context_bound = bool(short_answer_state(message) or test_result_fragment(message)
+                         or dialogue_move(message) or duration_answer(message))
+    for _ in range(1 if context_bound else 3):
+        try:
+            return chat_turn(message, intent, turn_id)
+        except ConcurrentTurn:
+            continue
+        except ClosedConversation:
+            return jsonify(error="session_reset", reply="Phiên vừa được làm mới. Hãy kiểm tra phiên trước khi gửi lại."), 409
+    return jsonify(error="concurrent_turn", reply="Phiên vừa thay đổi. Hãy kiểm tra ngữ cảnh trước khi gửi lại."), 409
+
+
+def chat_turn(message, intent, turn_id):
     conv = get_session_data()
+    if turn_id:
+        recent = conv.get("recent_turn_ids", [])
+        if turn_id in recent:
+            return jsonify(error="duplicate_turn", reply="Lượt này đã được lưu."), 409
+        conv["recent_turn_ids"] = (recent + [turn_id])[-60:]
     conv["method"] = "auto"
     conv["turn_count"] += 1
     original_message = message
@@ -222,6 +290,7 @@ def chat():
     self_view, other_reports = split_subject_views(message)
     message = self_view.text
     other_flags = set()
+    other_review_by_sign = {}
     other_entities = []
     for report in other_reports:
         other_case = new_conversation()
@@ -230,8 +299,13 @@ def chat():
         merge_facts(other_case, extracted if factual_report == report.text else
                     extract_symptoms_with_context(factual_report, allow_other_subject=True))
         other_flags.update(assess_safety(factual_report, other_case)["flags"])
+        for finding in medical_review(other_case):
+            if finding["sign"] not in other_review_by_sign or finding["action"] == "same_day":
+                other_review_by_sign[finding["sign"]] = finding
         other_entities.extend(report_entities(report, original_message, extracted, other=True))
+    other_review = list(other_review_by_sign.values())
     conv["last_other_flags"] = sorted(other_flags)
+    conv["last_other_review"] = other_review
     if other_reports:
         conv["last_other_report"] = conv["turn_count"]
     definitions = reported_definitions()
@@ -248,12 +322,16 @@ def chat():
             reply = emergency_reply(other_flags, other_person=True)
             conv["last_results"] = []
             conv["processing"] = {"diagnosis": {"provider": "safety_rules"}, "response_provider": "safety_rules"}
+        elif other_review:
+            reply = medical_review_reply(other_review, other_person=True)
+            conv["last_side_processing"] = {"diagnosis": {"provider": "safety_rules", "action": review_action(other_review)},
+                                            "response_provider": "safety_rules"}
         elif hypothetical:
             reply = "Bạn đang hỏi một tình huống giả định về người khác. Nếu dấu hiệu thực sự đang xảy ra, hãy cho mình biết để nhận hướng dẫn phù hợp."
         else:
             reply = "Mô tả có nhắc đến người khác. Bạn có thể bắt đầu phiên mới để ghi riêng triệu chứng của người đó."
         dialogue = dialogue_outcome(conv, "emergency" if conv.get("urgent") else
-                                    "emergency_other" if other_flags else "other_report")
+                                    "emergency_other" if other_flags else "medical_review" if other_review else "other_report")
         remember(conv, original_message, reply)
         save_session(conv)
         return jsonify(reply=reply, primary_intent="health_information" if hypothetical and not delivered["urgent"] else "medical_symptom",
@@ -265,18 +343,19 @@ def chat():
                        unknown=symptoms_to_vietnamese(conv.get("unknown_symptoms", [])),
                        language_entities=sorted(other_entities, key=lambda item: item["span"]),
                        reported_conditions=reported_condition_views(conv, definitions),
-                       processing=conv.get("processing", {}), followup=None, dialogue=dialogue,
+                       processing=conv.get("last_side_processing", conv.get("processing", {})), followup=None, dialogue=dialogue,
                        pending_question=conv.get("pending_question"), results=conv.get("last_results", []))
     conversational_intent = chat_intent(message)
     informational = conversational_intent in INFORMATIONAL_INTENTS
-    changes = {} if informational else reported_condition_updates(message, conv, definitions)
-    excluded_terms = {alias for code in changes for alias in definitions[code]["aliases"]}
     baseline_case = copy.deepcopy(conv)
     prior_question = conv.get("pending_question") or {}
     move = dialogue_move(message)
     short = short_answer_state(message)
     paused = bool(prior_question and conv.get("pending_paused"))
     safety_pending = bool(conv.get("safety_question"))
+    changes = {} if informational else reported_condition_updates(
+        message, conv, definitions, allow_reference=not (paused or safety_pending or other_reports))
+    excluded_terms = {alias for code in changes for alias in definitions[code]["aliases"]}
     # After a detour, explicit mentions and typed slot values still apply. Bare
     # agreement or denial cannot be bound to a question about an older topic.
     baseline_understood = understand_turn(message, baseline_case, excluded_terms=excluded_terms,
@@ -301,9 +380,12 @@ def chat():
             safety_understood = extract_symptoms_with_context(safety_text)
         merge_facts(baseline_case, safety_understood)
     baseline_guard = assess_safety(safety_text, baseline_case)
+    baseline_review = medical_review(baseline_case)
     general_question = safety_text != message and not safety_text.strip(" .,!?;:")
     primary, conversational_intent = route_turn(message, conv, baseline_understood, conversational_intent, move, changes,
                                                 general_question=general_question)
+    if not changes and not informational and test_result_fragment(message):
+        primary, conversational_intent = "unknown", "condition_reference"
     if safety_pending and (short or move == "acknowledgement"):
         if short == "denied" and safety_check_is_current(conv):
             conv.pop("safety_question", None)
@@ -336,19 +418,20 @@ def chat():
     if "self_harm_risk" in new_flags:
         conv.pop("safety_question", None)
         primary, conversational_intent = "emotional_support", "mental_health"
-    elif new_flags and primary in {"casual", "off_topic", "unknown", "health_information"}:
+    elif (new_flags or baseline_review and baseline_review != medical_review(conv)) and primary in {
+            "casual", "off_topic", "unknown", "health_information"}:
         primary, conversational_intent = "medical_symptom", "symptoms"
         baseline_understood = safety_understood
     informational = conversational_intent in INFORMATIONAL_INTENTS or conversational_intent == "hypothetical_measurement"
     clinical = (primary in {"medical_symptom", "clarification"} and not informational
                 and conversational_intent not in {"resume", "skip_question"})
     side_turn = primary in {"casual", "off_topic", "unknown", "emotional_support"}
-    if side_turn and not (baseline_guard["urgent"] or conv.get("urgent") or other_flags):
+    if side_turn and not (baseline_guard["urgent"] or conv.get("urgent") or other_flags or other_review):
         reply = side_reply(conv, message, conversational_intent)
         # Một câu hỏi ngoài lề có thể khiến câu đáp ngắn mất tham chiếu.
         competing_question = message.rstrip().endswith("?") or re.search(r"\b(?:khong|hong)(?: vay)?[!. ]*$", fold_text(message))
         interrupts = (conversational_intent != "off_topic" or competing_question or prior_question.get("field") == "age")
-        keeps_context = (conversational_intent in {"acknowledgement", "confirm_reference"}
+        keeps_context = (conversational_intent in {"acknowledgement", "confirm_reference", "condition_reference"}
                          or (paused and conversational_intent == "clarification"))
         if conv.get("pending_question") and interrupts and not keeps_context:
             conv["pending_paused"] = conversational_intent
@@ -361,6 +444,9 @@ def chat():
         if (conv.get("processing", {}).get("diagnosis", {}).get("action") == "same_day"):
             reply += "\n\nVới các dấu hiệu thể chất đã ghi nhận, khuyến nghị đi khám trong ngày vẫn áp dụng."
             side_processing["diagnosis"]["action"] = "same_day"
+        elif baseline_review:
+            reply += "\n\n" + medical_review_reply(baseline_review)
+            side_processing["diagnosis"]["action"] = "prompt_review"
         conv["last_side_processing"] = side_processing
         dialogue = dialogue_outcome(conv, conversational_intent)
         remember(conv, original_message, reply)
@@ -376,7 +462,7 @@ def chat():
     understood = baseline_understood
     conflicts = unresolved_conflicts(message, baseline_understood) if clinical else set()
     if (clinical and not move and not changes and not bowel and not conflicts and not other_flags
-            and not baseline_guard["urgent"] and not conv.get("urgent")
+            and not baseline_guard["urgent"] and not conv.get("urgent") and not (baseline_review or other_review)
             and "mentions" in baseline_understood and (baseline_understood.get("unparsed_complaint")
                                                       or not contextual_assessment(baseline_case))):
         understood = understand_automatic(message, conv, baseline_understood)
@@ -444,6 +530,7 @@ def chat():
     # message cannot silently dismiss an earlier safety event.
     guard["urgent"] = guard["urgent"] or baseline_guard["urgent"] or bool(conv.get("urgent"))
     guard["flags"] = sorted(set(guard["flags"] + baseline_guard["flags"] + conv.get("safety_flags", [])))
+    review = medical_review(conv)
     present = conv["confirmed_symptoms"]
     denied = symptoms_to_vietnamese(conv["denied_symptoms"])
     resolved = symptoms_to_vietnamese(conv["resolved_symptoms"])
@@ -467,6 +554,18 @@ def chat():
         if conv.get("pending_question"):
             conv["pending_paused"] = "other_report"
         reply = emergency_reply(other_flags, other_person=True)
+    elif review or other_review:
+        executed_action = "medical_review"
+        if review:
+            conv["pending_question"] = None
+        elif conv.get("pending_question"):
+            conv["pending_paused"] = "other_report"
+        diagnosis = {"provider": "safety_rules", "status": "assessment_recommended",
+                     "action": review_action(review + other_review)}
+        advice = [medical_review_reply(review), medical_review_reply(other_review, other_person=True)]
+        reply = "\n\n".join(filter(None, advice))
+        if conversational_intent == "summary":
+            reply += "\n\n" + compose_reply(conv, inference, "summary", message)
     elif understood.get("ambiguous_reference"):
         executed_action = "clarification"
         conversational_intent = "clarification"
@@ -622,7 +721,8 @@ def chat():
         reply = f"Mình ghi nhận nhiệt độ bạn báo là {format_temperature(temperature)}.\n\n" + reply
     if other_flags:
         diagnosis = {"provider": "safety_rules"}
-    wording={"status":"not_used","provider":"safety_rules" if guard["urgent"] or other_flags else "knowledge_base"}
+    wording={"status":"not_used","provider":"safety_rules" if guard["urgent"] or other_flags
+             or diagnosis["provider"] == "safety_rules" else "knowledge_base"}
     if conversational_intent in {"symptoms", "assessment", "care"} and diagnosis.get("status") == "shown" and diagnosis["provider"] == "local_diagnosis_model":
         wording = {"reply": reply, "status": "ready", "provider": "local_diagnosis_model"}
     conv["wording_status"] = wording["status"]
@@ -668,13 +768,15 @@ def reset():
 
 @app.get("/api/status")
 def status():
-    model = local_model()
+    model, model_state = model_availability()
     return jsonify(status="running", version="7.0-simple", nlp_version="3.0.3", intent_router_version="phase1.4",
                    diagnostic_reasoning_version="phase2", hardening_version="2.1.2", session_type="server-side-sqlite",
-                   backend="Sourced assessment + DDXPlus cross-check" if model else "Sourced assessment",
+                   backend="Sourced assessment + DDXPlus cross-check" if model_state == "ready" else "Sourced assessment",
                    clinical_validation="not_established",
                    disease_scope=sorted({code for topic in guidance() for code in topic["diseases"]}),
+                   disease_model_status=model_state,
                    disease_model={"dataset": model["dataset"], "model": model["model"],
+                                  "checkpoint_sha256": model["checkpoint_sha256"], "runtime": model_state,
                                   "disease_scope": sorted(DEMO_LABELS[label][0] for label in model["policy"])} if model else None,
                    reported_condition_scope=sorted(reported_definitions()),
                    knowledge_base=get_knowledge_status(), time=datetime.now(timezone.utc).isoformat())
@@ -710,6 +812,8 @@ def case_summary():
         lines += [r["name_vi"] for r in conv["last_results"]]
     if conv.get("urgent"):
         lines += ["", "Phiên có cảnh báo cần ưu tiên đánh giá y tế. Không chờ kết quả đối chiếu của ứng dụng."]
+    elif review := medical_review(conv):
+        lines += ["", medical_review_reply(review)]
     lines += ["", "Tóm tắt phục vụ trao đổi thông tin trước khi khám."]
     last_action = (conv.get("last_dialogue_outcome") or {}).get("action")
     paused = bool(conv.get("pending_question") and conv.get("pending_paused"))

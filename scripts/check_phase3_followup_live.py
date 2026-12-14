@@ -16,14 +16,16 @@ DATA = "data/phase3_followup_turns.jsonl"
 
 
 @contextmanager
-def live_app(folder, env):
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+def live_app(folder, env, *, port=0, cookie_secret=None, log_name="flask.log"):
+    if not port:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
     base = f"http://127.0.0.1:{port}"
     app_env = {**env, "HOST": "127.0.0.1", "PORT": str(port),
-               "YAI_STORE_PATH": str(folder / "sessions.sqlite3"), "SECRET_KEY": token_hex(32)}
-    with (folder / "flask.log").open("xb") as log, subprocess.Popen(
+               "YAI_STORE_PATH": str(folder / "sessions.sqlite3"),
+               "SECRET_KEY": token_hex(32) if cookie_secret is None else cookie_secret}
+    with (folder / log_name).open("xb") as log, subprocess.Popen(
         [sys.executable, "-B", "app.py"], env=app_env, stdout=log, stderr=subprocess.STDOUT,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     ) as process:
@@ -37,7 +39,7 @@ def live_app(folder, env):
                 except OSError:
                     sleep(.15)
             else:
-                raise RuntimeError(f"Flask chưa sẵn sàng. Xem {folder / 'flask.log'}")
+                raise RuntimeError(f"Flask chưa sẵn sàng. Xem {folder / log_name}")
             yield base, status
         finally:
             if process.poll() is None:
@@ -61,6 +63,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", choices=("auto", "disabled"), default="disabled")
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--historical-corroboration", action="store_true")
     args = parser.parse_args()
     dest = args.output.resolve()
     dest.mkdir(parents=True, exist_ok=False)
@@ -79,9 +82,12 @@ def main():
     model_turn = next(row for row in browser["records"] if row["id"] == "fu-model")
     diagnosis = model_turn["answer"]["processing"]["diagnosis"]
     assert model_turn["answer"]["results"][0]["disease"] == "gerd"
-    if args.model == "auto":
+    if args.model == "auto" and args.historical_corroboration:
         assert (diagnosis["dataset"], diagnosis["model"], diagnosis["model_agreement"]) == ("ddxplus", "bernoulli_nb", True)
         assert diagnosis["provider"] == "local_diagnosis_model"
+    elif args.model == "auto":
+        assert status["disease_model_status"] == "research_only" and diagnosis["provider"] == "knowledge_base"
+        assert "model_agreement" not in diagnosis
     else:
         assert status["disease_model"] is None and diagnosis["provider"] == "knowledge_base"
     result = {"browser": browser["product"], "headless": browser["headless"], "model": status["disease_model"],

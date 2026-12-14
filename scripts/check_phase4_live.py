@@ -25,7 +25,7 @@ CASES = {
 }
 
 
-def check(output, mode):
+def check(output, mode, *, historical=False):
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     env = {**os.environ, "APP_ENV": "development", "DIAGNOSIS_MODEL": mode,
@@ -52,7 +52,11 @@ def check(output, mode):
     first, corrected = [row["answer"] for row in by_case["adult"]]
     assert first["results"][0]["disease"] == "gerd"
     assert first["processing"]["diagnosis"]["provider"] == (
-        "local_diagnosis_model" if mode == "auto" else "knowledge_base")
+        "local_diagnosis_model" if mode == "auto" and historical else "knowledge_base")
+    if not historical:
+        assert "model_agreement" not in first["processing"]["diagnosis"]
+        if mode == "auto":
+            assert status["disease_model_status"] == "research_only"
     assert corrected["facts"]["acidity"]["state"] == "absent"
     assert not any(r["disease"] == "gerd" for r in corrected["results"])
     assert all(code in corrected["facts"] for code in ("cough", "abdominal_pain"))
@@ -66,7 +70,7 @@ def check(output, mode):
     assert "cough" not in long["facts"] and not long["results"]
     assert "tuổi" not in long["profile"] and "age" not in long["profile"]
     with closing(sqlite3.connect((output / "sessions.sqlite3").as_uri() + "?mode=ro", uri=True)) as db:
-        stored = [json.loads(value) for value, in db.execute("SELECT data FROM sessions")]
+        stored = [json.loads(value) for value, in db.execute("SELECT data FROM sessions WHERE json_extract(data,'$._reset') IS NULL")]
     for name, rows in by_case.items():
         expected = rows[-1]["saved"]
         history = CASES[name]
@@ -86,5 +90,6 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--model", choices=("disabled", "auto"), required=True)
     cli.add_argument("--output", type=Path, required=True)
+    cli.add_argument("--historical-corroboration", action="store_true")
     args = cli.parse_args()
-    check(args.output, args.model)
+    check(args.output, args.model, historical=args.historical_corroboration)

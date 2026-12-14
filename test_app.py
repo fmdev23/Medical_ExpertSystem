@@ -218,10 +218,11 @@ class ChatTests(unittest.TestCase):
 
     def test_resolve_and_recur_without_applying_recovery_to_the_pending_question(self):
         first = self.chat("Tui đang ho.")
-        self.assertEqual(first["pending_question"]["symptom"], "chills")
+        pending_symptom = first["pending_question"]["symptom"]
+        self.assertNotEqual(pending_symptom, "cough")
         second = self.chat("Bữa nay hết hẳn rồi.")
         self.assertEqual(second["facts"]["cough"]["state"], "resolved")
-        self.assertNotIn("chills", second["facts"])
+        self.assertNotIn(pending_symptom, second["facts"])
         third = self.chat("Tui bị ho lại.")
         self.assertEqual(third["facts"]["cough"]["state"], "present")
 
@@ -281,20 +282,24 @@ class ChatTests(unittest.TestCase):
         self.chat("Nhiệt độ phòng là 41,1 độ C.")
         self.assertEqual(self.client.get("/api/case").json["profile"]["temperature_c"], 37.2)
 
-    def test_trained_diagnosis_updates_after_symptom_correction(self):
+    def test_verified_ddxplus_remains_research_only_after_symptom_correction(self):
         from diagnosis import ARTIFACT
 
         if not ARTIFACT.is_file():
-            self.skipTest("Run train.py --train-diagnosis to verify the saved model")
+            self.skipTest("The release checkpoint is local-only")
         with patch.dict(os.environ, DIAGNOSIS_MODEL="auto"):
+            status = self.client.get("/api/status").json
+            self.assertEqual(status["disease_model"]["model"], "bernoulli_nb")
+            self.assertEqual(status["disease_model_status"], "research_only")
             result = self.chat("Tui 27 tuổi. Tui sốt, ho, đau cơ và ớn lạnh từ bữa hôm qua.")
-            self.assertEqual(result["processing"]["diagnosis"]["provider"], "local_diagnosis_model")
+            self.assertEqual(result["processing"]["diagnosis"]["provider"], "knowledge_base")
+            self.assertNotIn("model_agreement", result["processing"]["diagnosis"])
             self.assertEqual(result["results"][0]["disease"], "influenza")
             self.assertIsNone(result["results"][0]["confidence"])
-            self.assertIn("doi.org/10.6084/m9.figshare.22687585.v2", result["reply"])
+            self.assertNotIn("doi.org/10.6084/m9.figshare.22687585.v2", result["reply"])
             explanation = self.chat("Dựa vô đâu mà nói vậy?")
             self.assertEqual(explanation["conversation_intent"], "explanation")
-            self.assertIn("Mô hình DDXPlus nghiên cứu cũng xếp cùng nhóm", explanation["reply"])
+            self.assertNotIn("Mô hình DDXPlus nghiên cứu cũng xếp cùng nhóm", explanation["reply"])
             self.assertEqual(explanation["facts"], result["facts"])
             changed = self.chat("Tui hết ho rồi.")
             self.assertIn("Ho", changed["resolved"])
@@ -520,7 +525,7 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(question["processing"]["diagnosis"]["action"], "same_day")
         covid = self.chat("Tôi bị COVID")
         self.assertIn("COVID", covid["reply"])
-        self.assertEqual([r["family"] for r in covid["results"]], ["urinary"])
+        self.assertEqual([r["family"] for r in covid["results"]], ["urinary", "respiratory"])
         self.assertEqual(covid["reported_conditions"][0]["state"], "reported")
         for message in ("Tôi bị khùng", "Tôi bị tâm thần", "Tui khó ngủ và mệt mỏi", "Hai tuần nay"):
             turn = self.chat(message)

@@ -10,7 +10,7 @@ from unittest.mock import patch
 import numpy as np
 
 import diagnosis
-from diagnosis_data import Case, Dataset
+from diagnosis_data import Case, Dataset, fingerprint
 from diagnosis_training import run_ddx
 from scripts.benchmark_phase4 import project
 from scripts.evaluate_phase2_1_1 import observations
@@ -37,20 +37,25 @@ class Phase4Tests(unittest.TestCase):
         self.assertEqual(project(case, None, "random", "ED"), case.features)
 
     def test_future_export_does_not_choose_labels_on_test(self):
-        case = Case("id", "group", {"symptom:cough": 1}, "Bronchitis", {}, {})
-        dataset = Dataset("ddxplus", {key: [case] for key in ("train", "validation", "test")},
+        rows = [Case(str(i), f"group-{i}", {f"evidence:E{i}": 1}, "Bronchitis", {}, {}) for i in range(20)]
+        train, test, *available = rows
+        tuning = next(row for row in available if int(fingerprint(row.features)[-1], 16) % 2)
+        calibration = next(row for row in available if not int(fingerprint(row.features)[-1], 16) % 2)
+        dataset = Dataset("ddxplus", {"train": [train], "validation": [tuning, calibration], "test": [test]},
                           {"mapped_symptoms": ["cough"], "source": "fixture"})
         model = type("Model", (), {"classes_": ["Bronchitis"]})()
         rule = {"margin": .2}
         with (patch("diagnosis_training.choose_variant", return_value=(
-                  model, {"macro_f1": 1.0, "parameters": {}}, [{"fit_seconds": 0}])),
+                  model, {"macro_f1": 1.0, "parameters": {}}, [{"fit_seconds": 0}])) as choose,
               patch("diagnosis_training.evaluate_ddx", return_value={}),
               patch("diagnosis_training.dummy_predictions", return_value=np.asarray(["Bronchitis"])),
               patch("diagnosis_training.rules_baseline", return_value=None),
-              patch("diagnosis_training.select_demo_policy", return_value={"Bronchitis": rule, "Viral pharyngitis": rule}),
+              patch("diagnosis_training.select_demo_policy", return_value={"Bronchitis": rule, "Viral pharyngitis": rule}) as select,
               patch("diagnosis_training.evaluate_policy", return_value={
                   "per_label": {"Bronchitis": {"shown": 25, "accuracy_when_shown": 0}}})):
             _, bundle = run_ddx(dataset, {"nb": None})
+        choose.assert_called_once_with(None, [train], [tuning], augment=True)
+        select.assert_called_once_with(model, [calibration])
         self.assertEqual(bundle["policy"], {"Bronchitis": rule})
 
     def test_missing_and_corrupt_checkpoint_keep_rule_result(self):

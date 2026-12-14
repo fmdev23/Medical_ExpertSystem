@@ -109,16 +109,16 @@ if __name__=="__main__":
     action.add_argument("--evaluate-vi", action="store_true", help="Evaluate the fixed Vietnamese symptom-state examples")
     parser.add_argument("--output-dir", type=Path, help="Directory for the selected training run or NER artifact")
     args=parser.parse_args()
-    if args.output_dir is not None and not (args.train_diagnosis or args.train_extensions or args.train_all or args.ner_text is not None):
-        parser.error("--output-dir requires --train-diagnosis, --train-extensions, --train-all or --ner-text")
+    if args.output_dir is not None and (args.evaluate or args.results or args.check_setup or args.evaluate_vi):
+        parser.error("--output-dir is for training or --ner-text")
     if args.check_setup:
         print(json.dumps(check_setup(),ensure_ascii=False,indent=2))
     elif args.evaluate_vi:
         print(json.dumps(evaluate_vietnamese(), ensure_ascii=False, indent=2))
     elif args.train_diagnosis or args.train_all:
-        from diagnosis_training import ARTIFACTS, run_study
+        from diagnosis_training import RESEARCH_ARTIFACTS, run_study
 
-        output_dir = args.output_dir or ARTIFACTS
+        output_dir = args.output_dir or RESEARCH_ARTIFACTS
         study = run_study(output_dir)
         summary = {"completed_combinations": study["completed_combinations"],
                    "selected_models": {name: data["selected_model"] for name, data in study["datasets"].items()},
@@ -151,6 +151,7 @@ if __name__=="__main__":
                         "correct_cases":sum(prediction.get("labels")==row["labels"] for prediction,row in zip(predictions,rows)),
                         "scope":"authored_synthetic_language_cases_not_clinical_validation"}
             else:
-                report=train_assertion(method)
-                result={key:report[key] for key in ["method","scope","split_counts","test","warnings"]}
+                report=train_assertion(method, output_dir=args.output_dir)
+                result={key:report[key] for key in ["method","scope","split_counts","test","warnings",
+                                                    "artifact_path","artifact_sha256"]}
             print(json.dumps(result,ensure_ascii=False,indent=2))

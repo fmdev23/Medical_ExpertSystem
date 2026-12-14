@@ -5,10 +5,13 @@ that mention is present, absent, resolved or unknown. They do not predict diseas
 """
 import hashlib
 import json
+import os
+import pickle
 import re
 import time
 import warnings
 from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 
 from nlp import extract_symptoms_with_context, fold_text
@@ -17,6 +20,10 @@ ROOT = Path(__file__).resolve().parent
 STATES = ("absent", "present", "resolved", "unknown")
 METHODS = ("dictionary", "ml", "mlp")
 TASK = "symptom_assertion_state_v1"
+RELEASE_HASHES = {
+    "ml": "0e26cecffa7ca3578cd2505777ce514c77954a6ac0ebf2722894a1d8a7b9fe2b",
+    "mlp": "d24aade90d970384ed5ac2e976cbc32a426feb369601c332a5863c237066c0ef",
+}
 
 
 def context_key(text):
@@ -45,9 +52,12 @@ def read_patterns(path):
     return rows
 
 
-def train_assertion(method, dataset=None):
+def train_assertion(method, dataset=None, output_dir=None):
     if method not in {"ml", "mlp"}:
         raise ValueError("Unsupported train method")
+    output = Path(output_dir or ROOT / "artifacts/assertion-research") / f"assertion_{method}.joblib"
+    if output.exists():
+        raise FileExistsError("Choose a new output directory to preserve the existing assertion model")
     import joblib
     from sklearn.feature_extraction.text import TfidfVectorizer
     from sklearn.linear_model import LogisticRegression
@@ -91,23 +101,41 @@ def train_assertion(method, dataset=None):
                        "confusion_matrix":confusion_matrix(expected,predicted,labels=list(STATES)).tolist(),"class_order":list(STATES)},
               "training_seconds":time.perf_counter()-started,"warnings":[str(w.message) for w in caught],
               "errors":[dict(context=r["context"],expected=r["state"],predicted=p) for r,p in zip(parts["test"],predicted) if r["state"]!=p]}
-    output = ROOT / "artifacts" / f"assertion_{method}.joblib"
-    output.parent.mkdir(exist_ok=True)
+    output.parent.mkdir(parents=True, exist_ok=True)
     temporary = output.with_suffix(".joblib.tmp")
     joblib.dump({"model":model,"metadata":report}, temporary)
     temporary.replace(output)
     report["artifact_sha256"] = hashlib.sha256(output.read_bytes()).hexdigest()
-    load_assertion.cache_clear()
+    report["artifact_path"] = str(output)
+    _read_assertion.cache_clear()
     return report
 
 
-@lru_cache(maxsize=2)
-def load_assertion(method, version):
+def assertion_artifact(method):
+    directory = os.getenv("YAI_ASSERTION_RESEARCH_DIR")
+    if directory:
+        return Path(directory) / f"assertion_{method}.joblib", os.getenv(f"YAI_ASSERTION_{method.upper()}_SHA256", "")
+    return ROOT / "artifacts" / f"assertion_{method}.joblib", RELEASE_HASHES[method]
+
+
+@lru_cache(maxsize=4)
+def _read_assertion(path, expected, _signature):
+    with path.open("rb") as stream:
+        data = stream.read(4_194_305)
+    if len(data) > 4_194_304 or hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError("Unverified assertion checkpoint")
     import joblib
-    artifact = joblib.load(ROOT/"artifacts"/f"assertion_{method}.joblib")
+
+    artifact = joblib.load(BytesIO(data))
     if artifact["metadata"]["task"] != TASK:
         raise ValueError("Incompatible model task")
     return artifact
+
+
+def load_assertion(method):
+    path, expected = assertion_artifact(method)
+    info = path.stat()
+    return _read_assertion(path, expected, (info.st_mtime_ns, info.st_ctime_ns, info.st_size))
 
 
 def analyse(text, method="dictionary", *, extraction=None):
@@ -118,12 +146,12 @@ def analyse(text, method="dictionary", *, extraction=None):
     if method == "dictionary":
         return {"status":"ready","labels":{c:s for f,s in fields for c in base.get(f,[])},
                 "extraction":base,"method":method,"scope":"deterministic_research_baseline"}
-    path = ROOT/"artifacts"/f"assertion_{method}.joblib"
+    path, _ = assertion_artifact(method)
     if not path.is_file():
         return {"status":"not_trained","labels":{},"method":method,"reason":"Run python train.py"}
     try:
-        artifact = load_assertion(method,path.stat().st_mtime_ns)
-    except (ImportError,OSError,ValueError,KeyError,EOFError,AttributeError):
+        artifact = load_assertion(method)
+    except (ImportError, OSError, ValueError, KeyError, EOFError, AttributeError, pickle.UnpicklingError):
         return {"status":"unavailable","labels":{},"method":method,"reason":"local_model_unavailable"}
     mentions = base.get("mentions",[])
     result = {"confirmed":[],"denied":[],"resolved":[],"unknown":[],"intensities":{},"mentions":[]}
@@ -153,12 +181,12 @@ def analyse(text, method="dictionary", *, extraction=None):
 def experiment_summary():
     methods=[]
     for method in ("ml","mlp"):
-        path=ROOT/"artifacts"/f"assertion_{method}.joblib"
+        path, _ = assertion_artifact(method)
         if path.is_file():
             try:
-                metadata=load_assertion(method,path.stat().st_mtime_ns)["metadata"]
+                metadata=load_assertion(method)["metadata"]
                 methods.append({"method":method,"model":metadata["model"],"test":metadata["test"],
                                 "split_counts":metadata["split_counts"],"scope":metadata["scope"]})
-            except (OSError,ValueError,KeyError,ImportError,EOFError,AttributeError):
+            except (OSError, ValueError, KeyError, ImportError, EOFError, AttributeError, pickle.UnpicklingError):
                 methods.append({"method":method,"status":"unavailable"})
     return {"methods":methods,"clinical_validation":False}
