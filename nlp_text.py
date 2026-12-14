@@ -65,5 +65,5 @@ def search_view(view):
 
 
 SHORT_NEGATION = re.compile(
-    r"\b(?:ko|k0)\b|\bk(?=\s+(?:co|bi|mac|thay|con|the|biet|ro|sot|ho|dau|chac|muon)\b)"
+    r"\b(?:ko|k0|khum)\b|\bk(?=\s+(?:co|bi|mac|thay|con|the|biet|ro|sot|ho|dau|chac|muon)\b)"
 )

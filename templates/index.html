@@ -196,6 +196,10 @@
         </button>
       </div>
       <div class="input-hint" aria-hidden="true">Enter để gửi · Shift + Enter xuống dòng</div>
+      <label class="cloud-consent"{% if not groq_experiment %} hidden{% endif %}>
+        <input id="cloudConsent" type="checkbox"{% if not groq_experiment %} disabled{% endif %}>
+        Cho phép gửi cụm triệu chứng của lượt này tới Groq để hỗ trợ làm rõ
+      </label>
     </div>
 
   </main>

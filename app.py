@@ -23,18 +23,9 @@ if __name__=="__main__":
         raise SystemExit(subprocess.call([str(local_python),"-B",str(Path(__file__).resolve()),*sys.argv[1:]]))
 
 
-def load_environment(path=None):
-    path=Path(path) if path else PROJECT_ROOT/".env"
-    if path.is_file():
-        for line in path.read_text("utf-8-sig").splitlines():
-            if line.strip() and not line.lstrip().startswith("#") and "=" in line:
-                key,value=line.split("=",1)
-                key=key.strip()
-                if key.replace("_","").isalnum():
-                    os.environ.setdefault(key,value.strip().strip("\"'"))
+from environment import INFRASTRUCTURE_KEYS, load_environment
 
-
-load_environment()
+load_environment(excluded=INFRASTRUCTURE_KEYS)
 
 from flask import Flask, Response, g, has_request_context, jsonify, render_template, request, session
 from flask.sessions import SecureCookieSessionInterface
@@ -250,7 +241,8 @@ def handle_error(error):
 
 @app.get("/")
 def index():
-    return render_template("index.html")
+    from providers import chat_configuration
+    return render_template("index.html", groq_experiment=chat_configuration()["groq_experiment"])
 
 
 @app.post("/api/chat")
@@ -258,6 +250,10 @@ def chat():
     data = payload()
     if data is None or not isinstance(data.get("message"), str) or not 0 < len(data["message"].strip()) <= 2000:
         return bad_request()
+    consent = data.get("cloud_consent", False)
+    if type(consent) is not bool:
+        return bad_request()
+    g.groq_consent = consent
     message = data["message"].strip()
     intent = detect_intent(message)
     if intent == "reset":
@@ -277,6 +273,13 @@ def chat():
         except ClosedConversation:
             return jsonify(error="session_reset", reply="Phiên vừa được làm mới. Hãy kiểm tra phiên trước khi gửi lại."), 409
     return jsonify(error="concurrent_turn", reply="Phiên vừa thay đổi. Hãy kiểm tra ngữ cảnh trước khi gửi lại."), 409
+
+
+def claim_cloud_attempt():
+    if g.get("cloud_attempted"):
+        return False
+    g.cloud_attempted = True
+    return True
 
 
 def chat_turn(message, intent, turn_id):
@@ -482,9 +485,12 @@ def chat_turn(message, intent, turn_id):
             and not baseline_guard["urgent"] and not conv.get("urgent") and not (baseline_review or other_review)
             and "mentions" in baseline_understood and (baseline_understood.get("unparsed_complaint")
                                                       or not contextual_assessment(baseline_case))):
-        understood = understand_automatic(message, conv, baseline_understood)
-    if conversational_intent=="symptoms" and understood.get("language_intent") in {"assessment","care","thanks","about"}:
-        conversational_intent=understood["language_intent"]
+        allow_external = not (other_reports or safety_pending)
+        understood = understand_automatic(
+            message, conv, baseline_understood,
+            groq_consent=allow_external and g.get("groq_consent", False),
+            claim_cloud=claim_cloud_attempt if allow_external else (lambda: False),
+        )
     clinical = clinical and conversational_intent not in INFORMATIONAL_INTENTS
     conv["profile_updates"] = {}
     onset_context = None

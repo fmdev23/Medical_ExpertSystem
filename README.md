@@ -76,6 +76,26 @@ Sidebar và bản tóm tắt dùng chi tiết đã xác nhận theo triệu ch�
 
 DeepSeek Shadow Mode chạy trong runner nghiên cứu riêng. Runner dùng fixture kỹ thuật đã khóa và chỉ gửi lượt tổng hợp đủ điều kiện. Để thử TokenRouter cần cờ `--tokenrouter`, `YAI_SHADOW_ENABLED=1` và `TOKENROUTER_API_KEY` trong môi trường của runner. Địa chỉ mặc định là `https://api.tokenrouter.com/v1` và model `deepseek/deepseek-v4.1-flash-1017-free`. Flask tiếp tục dùng cấu hình đang có. [Cách đo và giới hạn Phase 5.1](docs/PHASE5_1_IMPLEMENTATION_REPORT.md)
 
+## Thử nghiệm Groq và kiểm thử Phase 5.2
+
+Y-AI mặc định xử lý hội thoại cục bộ. Chế độ thử nghiệm Groq chỉ đề xuất câu hỏi làm rõ khi bộ NLP chưa chọn được một ứng viên và người dùng đồng ý cho lượt đó. Dữ kiện chỉ được lưu sau câu trả lời xác nhận. Safety luôn được kiểm tra trước.
+
+```dotenv
+CHAT_PROVIDER=groq
+ALLOW_CLOUD_CHAT=true
+GROQ_MODEL=openai/gpt-oss-20b
+GROQ_API_KEY=
+```
+
+Đặt key ở biến môi trường của Flask hoặc tệp `.env` cục bộ theo [.env.example](.env.example). GitHub và Cloudflare dùng credential riêng trong runner kiểm tra quyền. OpenRouter và TokenRouter có runner đánh giá riêng trên mẫu tổng hợp.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m unittest test_phase5_2 -v
+.\.venv\Scripts\python.exe -B -m scripts.benchmark_phase5_2 --output artifacts/phase5_2/replay-local
+```
+
+Xem [báo cáo Phase 5.2](docs/PHASE5_2_IMPLEMENTATION_REPORT.md), [kết quả API thật](docs/PHASE5_2_LIVE_API_RESULTS.md) và [cách đo](docs/PHASE5_2_BENCHMARK.md).
+
 ## LM Studio tùy chọn
 
 Trên ThinkPad E14 Gen 4 Ryzen 7 5825U, RAM 8 GB, cấu hình đã kiểm thử là **Qwen2.5-1.5B-Instruct Q4_K_M**, context 2.048, một lượt song song và chạy CPU. Tải bản GGUF của nhà phát hành hoặc dùng bản đã nhập trong LM Studio. [Tệp Q4_K_M chính thức](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/main/qwen2.5-1.5b-instruct-q4_k_m.gguf)
@@ -96,7 +116,7 @@ LMSTUDIO_MODEL=yai-qwen-1.5b
 ALLOW_CLOUD_CHAT=false
 ```
 
-Python xử lý các dữ kiện đã rõ. Với cách kể mơ hồ có từ khóa gợi ý, LM Studio nhận câu hiện tại cùng các mã dấu hiệu liên quan để chọn một dấu hiệu cần hỏi lại. Dấu hiệu do LM Studio gợi ý chỉ được lưu sau khi người dùng xác nhận. Chế độ LM Studio cục bộ dành tối đa 3 giây cho bước này rồi tiếp tục bằng dữ kiện sẵn có. `CHAT_PROVIDER=disabled` dùng NLP, ML và tri thức cục bộ. Chế độ `auto` có thể thử Gemini rồi OpenAI sau LM Studio nếu có API key phù hợp và bật `ALLOW_CLOUD_CHAT`. Khởi động lại Flask sau khi sửa `.env`.
+Python xử lý các dữ kiện đã rõ. Với cách kể mơ hồ có từ khóa gợi ý, LM Studio nhận câu hiện tại cùng các mã dấu hiệu liên quan để chọn một dấu hiệu cần hỏi lại. Dấu hiệu do LM Studio gợi ý chỉ được lưu sau khi người dùng xác nhận. Chế độ LM Studio cục bộ dành tối đa 3 giây cho bước này rồi tiếp tục bằng dữ kiện sẵn có. `CHAT_PROVIDER=disabled` dùng NLP, ML và tri thức cục bộ. Chế độ `auto` thử LM Studio rồi quay về xử lý nội bộ. Hai cấu hình cloud cũ dùng tên `gemini` hoặc `openai` và yêu cầu bật `ALLOW_CLOUD_CHAT`. Khởi động lại Flask sau khi sửa `.env`.
 
 `/api/providers/status` cho biết cấu hình. Sau mỗi lượt chat, `processing.understanding` trong `/api/case` cho biết nhà cung cấp đã dùng, thời gian xử lý ngôn ngữ và lý do quay về xử lý nội bộ. Dòng trạng thái ở web hiện “LM Studio đã phân tích câu nhập” khi nhận được kết quả hợp lệ. [Biên bản đo thực tế trên Chrome](docs/KIEM_THU_LM_STUDIO_2026-12-04.md)
 

@@ -59,9 +59,9 @@ function updateProcessing(data){
     knowledge_base:'Phản hồi theo dữ liệu tham khảo',
     local_diagnosis_model:'Nhận định từ mô hình nghiên cứu'
   };
-  const lmstudioUnderstood = data.understanding?.provider === 'lmstudio' && data.understanding.language_model === 'ready';
-  const label = lmstudioUnderstood && data.response_provider === 'knowledge_base'
-    ? 'LM Studio đã phân tích câu nhập' : labels[data.response_provider];
+  const assistants = {lmstudio:'LM Studio đã phân tích câu nhập', groq:'Groq đã hỗ trợ làm rõ câu nhập'};
+  const understood = data.understanding?.language_model === 'ready' && data.response_provider === 'knowledge_base';
+  const label = (understood && assistants[data.understanding.provider]) || labels[data.response_provider];
   lastStatus=data.diagnosis?.action==='same_day'?'Nên đi khám trong ngày':label||'AI đang hỗ trợ';
 }
 function updateSafety(data){
@@ -149,6 +149,7 @@ async function resetChat(){
     if(version!==requestVersion)return;
     retryTurn=null;
     byId('messages').replaceChildren();byId('userInput').value='';autoResize(byId('userInput'));updateFacts({});updateResults([]);updateFollowup(null);
+    if(byId('cloudConsent'))byId('cloudConsent').checked=false;
     appendMessage('bot','Đã làm mới. Bạn hãy mô tả triệu chứng hiện tại.');closeSidebar();lastStatus='Đang hoạt động';setStatus(lastStatus);
   }catch(_){
     if(version===requestVersion){appendMessage('bot','Không làm mới được phiên. Vui lòng thử lại.');setStatus('Chưa làm mới được phiên');}
@@ -159,6 +160,9 @@ async function resetChat(){
 }
 async function sendMessage(){
   const text=byId('userInput').value.trim();if(!text||byId('sendBtn').disabled)return;
+  const cloudConsent=byId('cloudConsent');
+  const approved=cloudConsent?.checked===true;
+  if(cloudConsent)cloudConsent.checked=false;
   const isRetry=retryTurn?.text===text;
   const turnId=isRetry?retryTurn.id:newId();
   retryTurn={text,id:turnId};
@@ -191,7 +195,9 @@ async function sendMessage(){
   };
   try{
     await caseReady;
-    const response=await tabFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text,turn_id:turnId}),signal:controller.signal});
+    const message={message:text,turn_id:turnId};
+    if(approved)message.cloud_consent=true;
+    const response=await tabFetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(message),signal:controller.signal});
     if(response.headers.get('content-type')?.includes('text/event-stream')){
       const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
       let completed = false;

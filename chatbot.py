@@ -175,13 +175,13 @@ def detail_duration(text):
             first = f"{first} {end}"
         return " ".join(part for part in (first, period, ending) if part)
     relative = re.search(
-        r"\b(?:từ (?:bữa |lúc )?(?:hôm qua|tối qua|sáng nay|hôm nay|sáng|trưa|chiều|tối)|"
-        r"hổm rày|bữa giờ|bữa nay|(?:sáng|trưa|chiều|tối) nay|tối qua|mấy nay|nãy giờ|từ hồi sáng(?: nay)?|"
+        r"\b(?:từ (?:bữa |lúc )?(?:hôm qua|tối qua|đêm qua|sáng nay|hôm nay|sáng|trưa|chiều|tối)|"
+        r"hổm rày|bữa giờ|bữa nay|(?:sáng|trưa|chiều|tối) nay|tối qua|đêm qua|mấy nay|nãy giờ|từ hồi sáng(?: nay)?|"
         r"(?:sáng|trưa|chiều|tối) giờ|hồi sáng(?: nay)?|(?:mới |hồi )?nãy|một lúc trước|lâu rồi)\b", text, re.I
     )
     if relative:
         return relative[0]
-    relative = re.search(r"\b(?:tu (?:hoi |luc |bua )?(?:hom qua|hom nay|sang|trua|chieu|toi)(?: nay| qua)?|"
+    relative = re.search(r"\b(?:tu (?:hoi |luc |bua )?(?:hom qua|hom nay|sang|trua|chieu|toi|dem)(?: nay| qua)?|"
                          r"may nay|nay gio|hom ray|bua gio|(?:sang|trua|chieu|toi) (?:gio|nay)|hoi sang(?: nay)?|"
                          r"(?:moi|hoi) nay|mot luc truoc|lau roi)\b", fold_text(text))
     return relative[0] if relative else None
@@ -554,7 +554,7 @@ def dialogue_reply(conv, inference, move, text, understood):
     return reply
 
 
-def understand_automatic(text, conv, base=None):
+def understand_automatic(text, conv, base=None, *, groq_consent=False, claim_cloud=None):
     """Explicit dictionary assertions win. LR may resolve contextual ambiguity.
 
     MLP is an experiment, not a production vote. An unavailable model never blocks
@@ -593,14 +593,14 @@ def understand_automatic(text, conv, base=None):
         report = factual_text(text)
         candidates = symptom_language_candidates(report, labels)
         order = chat_configuration()["order"]
-        cloud_enabled = any(provider in {"gemini", "openai"} for provider in order)
-        if len(candidates) == 1 and not cloud_enabled:
+        legacy_cloud = order[0] in {"gemini", "openai"}
+        if len(candidates) == 1 and not legacy_cloud:
             code = next(iter(candidates))
             if code not in conv["facts"]:
                 result["language_suggestions"] = [code]
                 result["language_candidates"] = [candidate_annotation(text, code, "dictionary", candidates[code])]
                 local = {"status": "not_needed", "provider": "dictionary", "reason": "local_clarification"}
-        elif not cloud_enabled:
+        elif not legacy_cloud:
             candidate = clarification_candidate(report, labels.keys() | conv["facts"].keys())
             if candidate:
                 result["language_suggestions"] = [candidate["code"]]
@@ -609,8 +609,11 @@ def understand_automatic(text, conv, base=None):
                 local = {"status": "not_needed", "provider": "char_tfidf", "reason": "local_clarification"}
             elif order[0] == "lmstudio" and candidates:
                 local = parse_message(report, conv.get("messages", []), conv.get("pending_question"), known=labels)
-        elif cloud_enabled:
-            local = parse_message(report, conv.get("messages", []), conv.get("pending_question"), known=labels)
+            elif order[0] == "groq" and groq_consent and report == text:
+                local = parse_message(report, (), None, known=labels.keys() | conv["facts"].keys(),
+                                      groq_consent=True, claim_cloud=claim_cloud)
+        elif report == text:
+            local = parse_message(report, (), None, known=labels, claim_cloud=claim_cloud)
         language_ms = round((monotonic() - started) * 1000)
     if local["status"]=="ready":
         for item in local["suggestions"]:
@@ -620,7 +623,6 @@ def understand_automatic(text, conv, base=None):
                 result.setdefault("language_suggestions", []).append(code)
                 result.setdefault("language_candidates", []).append(
                     candidate_annotation(text, code, local["provider"], item.get("evidence")))
-        result["language_intent"]=local["intent"]
     for state,field in FIELDS.items():
         result[field]=[code for code,value in labels.items() if value==state]
     result["intensities"]={code:base["intensities"].get(code,1.0) for code in result["confirmed"]}
@@ -671,8 +673,9 @@ def update_profile(conv, text, understood=None):
             head_slots["location"] = location
         if length := episode_length(head_clause):
             head_slots["episode_duration"] = length
-        if len(scoped) == 1:
-            end = next(m["clause_span"][1] for m in mentions if m["code"] == "headache")
+        head_span = next(m["clause_span"] for m in reversed(mentions) if m["code"] == "headache")
+        if {m["code"] for m in mentions if m["clause_span"] == head_span} == {"headache"}:
+            end = head_span[1]
             tail = original[end:].lstrip(" ,;")
             for part in re.split(r"[,;.!?]", tail, maxsplit=2)[:2]:
                 if re.match(r"^\s*moi (?:lan|con)\b", fold_text(part)) and (length := episode_length(part, answer=True)):

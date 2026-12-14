@@ -5,7 +5,7 @@ from chatbot import (CIRCUMSTANCE, FIELDS, IMPACT_STATEMENT, INFORMATIONAL_INTEN
                      mentioned_topics, mental_health_concern, onset_target)
 from conversation import dialogue_phrase
 from medical_entities import find_entities
-from nlp import (DIFFICULTY_SWALLOWING, SWALLOWING_DIFFICULTY, extract_symptoms_with_context, factual_text, fold_assertions,
+from nlp import (DIFFICULTY_SWALLOWING, SWALLOWING_DIFFICULTY, extract_symptoms_with_context, factual_text, fold_assertions, is_record_instruction,
                  measured_temperature, swallowing_difficulty_state, symptom_language_candidates, visible_symptom_codes)
 from safety import SAFETY_QUESTION, SIGN_MENTION
 from symptom_ranking import clarification_candidate
@@ -34,6 +34,8 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
     codes = {code for field in FIELDS.values() for code in understood.get(field, ())}
     feeling = emotion_kind(phrase)
     has_physical = bool(codes - MENTAL_CONTEXT_SIGNS)
+    if not (has_physical or changes or feeling) and is_record_instruction(text):
+        return "off_topic", "record_instruction"
     age = understood.get("age_update", {})
     if age and not has_physical and not changes:
         if "age_unavailable" in age:
@@ -85,6 +87,10 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
     if detail == "context_assessment" and not (has_physical or changes):
         return ("health_information", "assessment") if conv["facts"] else ("unknown", detail)
     factual = dialogue_phrase(factual_text(text))
+    if (detail == "information" and understood.get("unparsed_complaint")
+            and re.search(r"\b(?:bung|nguc|hong|dau|lung)\b.+\b(?:(?:khong|chua|chang) (?:ro|biet|chac)|kho ta)\b", factual)
+            and not re.search(r"\b(?:muon hoi|hoi ve|trieu chung cua)\b", factual)):
+        return "medical_symptom", "symptoms"
     hypothetical = not factual or bool(re.fullmatch(r"(?:(?:toi|tui|minh|em) )?chi hoi(?: (?:thoi|de biet))?[, ]*", factual))
     if re.match(r"(?:neu|gia su|vi du|chang han)\b", phrase) and not measured_temperature(factual_text(text)):
         if re.search(r"\b(?:do|nhiet do|than nhiet)\b.*\d", phrase) and not has_physical:
@@ -213,6 +219,8 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
 
 
 def side_reply(conv, text, detail):
+    if detail == "record_instruction":
+        return "Bạn có thể kể dấu hiệu đang thực sự gặp. Mình sẽ ghi theo lời bạn xác nhận."
     if detail == "ask_permission":
         return "Được chứ, bạn cứ hỏi tiếp nhé."
     if detail == "slot_reference":
