@@ -65,6 +65,17 @@ ALLOW_CLOUD_CHAT=false
 
 `CHAT_PROVIDER` điều khiển kết nối mô hình ngôn ngữ. `DIAGNOSIS_MODEL=auto` xác minh và tải checkpoint DDXPlus với trạng thái `research_only`. `DIAGNOSIS_MODEL=disabled` bỏ bước tải. Xem trạng thái thực tế tại `/api/status`. Khi chạy cục bộ và để trống `SECRET_KEY`, SQLite giữ khóa ký cookie để phiên tiếp tục hoạt động sau restart. Chế độ production yêu cầu khóa cấu hình riêng.
 
+## Kiểm thử hội thoại Phase 5.1
+
+Sidebar và bản tóm tắt dùng chi tiết đã xác nhận theo triệu chứng, gồm thời điểm bắt đầu, vị trí, thời lượng mỗi cơn và bối cảnh. Khi mốc thời gian có thể thuộc nhiều dấu hiệu, Y-AI hỏi lại triệu chứng cần cập nhật.
+
+```powershell
+.\.venv\Scripts\python.exe -B -m scripts.evaluate_phase5_1 --output artifacts/phase5_1/replay-local
+.\.venv\Scripts\python.exe -B -m unittest test_phase5_1 -v
+```
+
+DeepSeek Shadow Mode chạy trong runner nghiên cứu riêng. Runner dùng fixture kỹ thuật đã khóa và chỉ gửi lượt tổng hợp đủ điều kiện. Để thử TokenRouter cần cờ `--tokenrouter`, `YAI_SHADOW_ENABLED=1` và `TOKENROUTER_API_KEY` trong môi trường của runner. Địa chỉ mặc định là `https://api.tokenrouter.com/v1` và model `deepseek/deepseek-v4.1-flash-1017-free`. Flask tiếp tục dùng cấu hình đang có. [Cách đo và giới hạn Phase 5.1](docs/PHASE5_1_IMPLEMENTATION_REPORT.md)
+
 ## LM Studio tùy chọn
 
 Trên ThinkPad E14 Gen 4 Ryzen 7 5825U, RAM 8 GB, cấu hình đã kiểm thử là **Qwen2.5-1.5B-Instruct Q4_K_M**, context 2.048, một lượt song song và chạy CPU. Tải bản GGUF của nhà phát hành hoặc dùng bản đã nhập trong LM Studio. [Tệp Q4_K_M chính thức](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/main/qwen2.5-1.5b-instruct-q4_k_m.gguf)

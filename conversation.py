@@ -379,6 +379,10 @@ def merge_facts(conv, result):
                 continue
             previous = conv["facts"].get(code, {})
             item = dict(previous) if previous.get("state") == state == "present" else {}
+            if state == "resolved" and previous.get("state") == "present":
+                item = {key: previous[key] for key in (
+                    "duration", "time_kind", "location", "episode_duration", "circumstance", "frequency", "slot_evidence"
+                ) if key in previous}
             item.update(state=state, turn=conv["turn_count"])
             if mention := mentions.get(code):
                 item["temporal"] = mention["temporal"]
@@ -474,6 +478,9 @@ def record_progress(conv, text):
     if re.search(r"\bhoi hoi\b", phrase):
         fact["severity"] = "low"
         wording = "đang ở mức nhẹ"
+    elif dialogue_move(text) == "unchanged":
+        fact["trend"] = "unchanged"
+        wording = "vẫn như trước"
     else:
         worsened = re.search(r"\b(?:nang|te hon|kho chiu hon)\b", phrase)
         fact["trend"] = "worse" if worsened else "improving"

@@ -74,7 +74,7 @@ def default_suite(output):
     return path
 
 
-def check(mode, output, suite):
+def check(mode, output, suite, *, port=0):
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     env = {**os.environ, "APP_ENV": "development", "DIAGNOSIS_MODEL": "disabled" if mode == "disabled" else "auto",
@@ -94,7 +94,7 @@ def check(mode, output, suite):
             env.update(CHAT_PROVIDER="lmstudio", LMSTUDIO_BASE_URL=endpoint,
                        LMSTUDIO_MODEL="qa-local", YAI_EXPECT_QA_PROVIDER="lmstudio")
         started = monotonic()
-        with live_app(output, env, cookie_secret="") as (base, status):
+        with live_app(output, env, port=port, cookie_secret="") as (base, status):
             startup_seconds = round(monotonic() - started, 3)
             command = run(["node", "scripts/check_phase2_chrome.mjs", base, report, suite], env, output / "chrome.log")
     data = json.loads(report.read_text("utf-8"))
@@ -174,8 +174,9 @@ if __name__ == "__main__":
     parser.add_argument("--mode", required=True, choices=(*MODEL_STATES, *PROVIDER_ERRORS, "restart"))
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--suite", type=Path)
+    parser.add_argument("--port", type=int, default=0, help="Cổng Flask QA, mặc định tự chọn")
     args = parser.parse_args()
     if args.mode == "restart":
         restart(args.output)
     else:
-        check(args.mode, args.output, args.suite)
+        check(args.mode, args.output, args.suite, port=args.port)

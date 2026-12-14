@@ -55,6 +55,11 @@ async function view(page, { restoredUrgency = false } = {}) {
       messages: text('#messages .user-bubble'),
       symptoms: text('#symptom-tags .sym-tag'),
       denied: text('#denied-tags .sym-tag'),
+      details: nodes('#symptom-details section').map(section => ({
+        code: section.dataset.symptom,
+        title: section.querySelector('strong').textContent,
+        details: Array.from(section.querySelectorAll('li'), li => li.textContent),
+      })),
       results: text('#result-cards .result-card strong'),
       hidden: tags.filter(node => !node.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
         .map(node => node.textContent),
@@ -129,6 +134,7 @@ async function checkSessionControls(page, base, caseState, screenshotDir) {
   const fresh = await view(page);
   assert.deepEqual(fresh.messages, []);
   assert.deepEqual(fresh.symptoms, []);
+  assert.deepEqual(fresh.details, []);
   assert.deepEqual(fresh.results, []);
   return { restored: true, sidebar_toggle: true, exported_summary: true, reset: true };
 }

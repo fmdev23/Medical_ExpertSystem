@@ -94,6 +94,7 @@ try {
         const saved = await page.evaluate(() => requestJSON('/api/case'));
         const { facts, profile, followup, urgent } = saved;
         assert.deepEqual(entry.meta.facts, facts, 'Trạng thái SSE/JSON và SQLite');
+        assert.deepEqual(entry.meta.symptom_details, saved.symptom_details, 'Chi tiết theo triệu chứng ở SSE/JSON và SQLite');
         assert.deepEqual(entry.results, saved.results, 'Nhận định SSE/JSON và SQLite');
         assert.deepEqual(entry.meta.pending_question ?? null, followup, 'Pending SSE/JSON và SQLite');
         assert.deepEqual(entry.meta.dialogue ?? null, saved.dialogue ?? null, 'Hành động và trạng thái tạm dừng');
@@ -108,6 +109,11 @@ try {
         assert.deepEqual(screen.denied, saved.denied.map(name => 'Không: ' + name));
         assert.deepEqual(await tags('resolved'), saved.resolved.map(name => 'Đã hết: ' + name));
         assert.deepEqual(await tags('unknown'), saved.unknown.map(name => 'Chưa rõ: ' + name));
+        assert.deepEqual(screen.details, (saved.symptom_details ?? []).map(group => ({
+          code: group.code,
+          title: group.label + (group.state === 'resolved' ? ' · Đã hết' : ''),
+          details: group.details.map(item => item.label + ' — ' + item.value),
+        })));
         assert.deepEqual(await tags('reported'), saved.reported_conditions.map(item => item.name + ' · ' + item.label));
         const observation = { id: scenario.id, turn: index + 1, text: row.text,
           answer: { ...entry.meta, reply: entry.reply, results: entry.results },

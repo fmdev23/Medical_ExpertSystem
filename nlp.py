@@ -691,8 +691,11 @@ RECOVERY_AFTER_SYMPTOM = re.compile(
 )
 WAKING = r"(?:thuc|tinh|ngu) day"
 STANDING = r"(?:dung (?:day|len)|doi sang tu the dung)"
-_STANDING_LEAD = re.compile(rf"\b{STANDING}(?: (?:thi|la|moi|bi|thay|cam thay|hoi|rat)){{0,5}}\s*$")
-_STANDING_TRIGGER = re.compile(rf"\b(?:khi|luc|moi) {STANDING}\b")
+_STANDING_MOTION = rf"(?:(?:dot ngot|vua|moi) )?{STANDING}(?: (?:dot ngot|qua nhanh|nhanh))?"
+_STANDING_LEAD = re.compile(
+    rf"\b(?P<motion>(?:(?:khi|luc) )?{_STANDING_MOTION})"
+    r"(?: (?:thi|la|cai|moi|lai|toi|tui|minh|em|bi|thay|cam thay|hoi|rat|khong|chua|chang)){0,7}\s*$")
+_STANDING_TRIGGER = re.compile(rf"\b(?P<motion>(?:khi|luc|moi) {_STANDING_MOTION})\b")
 _DIZZINESS_NOT_PASSING = re.compile(r"\b(?:khong|chua) (?:het|dut|qua)(?: mai)?\b")
 _DIZZINESS_BRIEF = re.compile(r"\b(?:het ngay|thoang qua|(?:vai|may) giay)\b")
 SWALLOWING_PAIN = re.compile(
@@ -835,7 +838,7 @@ def _normalize_for_extraction(text: str):
                     r"\2\3 \1")
     # Reorder body-first reports with an explicit cue so the cue stays with the sign.
     norm = norm.sub(r"\b(đầu|bụng|lưng|bung|lung|tai) ((?:đã |da |giờ |gio |nay |thì |thi ){0,2}"
-                    r"(?:hết|het|không còn|khong con|không|khong|hổng|vẫn|van|đang|dang)) "
+                    r"(?:hết|het|không còn|khong con|không|khong|hổng|vẫn|van|đang|dang|hơi|hoi|rất|rat)) "
                     r"(đau|dau|nhức|nhuc)\b", r"\2 \3 \1")
     # Keep accented words with different roles from collapsing into the same boundary.
     folded = search_view(dialect_view(norm.sub(r"\bnó\b", "n0").sub(r"\bvã\b", "va_verb")
@@ -975,12 +978,12 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                 candidates.append((match.start(), match.end(), code, key))
         # Pain descriptions may name the head after a quality/location phrase.
         # Restrict the intervening words so chest/finger pain is not mapped here.
-        head_pattern=(r"(?<!\w)(?:dau|nhuc|nhoi)(?:\s+(?:nhe|am|i|buot|tung|con|du|doi|nua|ca|hai|mot|ben|phia|sau|truoc)){0,4}"
+        head_pattern=(r"(?<!\w)(?<!bat )(?:dau|nhuc|nhoi)(?:\s+(?:nhe|am|i|buot|tung|con|du|doi|nua|ca|hai|2|mot|ben|phia|sau|truoc)){0,4}"
                       r"\s+(?:o\s+)?(?:vung\s+)?(?:dau(?!\s+(?:ngon|goi|nguc))|tran|thai duong)(?!\w)")
         for match in re.finditer(head_pattern,clause):
             candidates.append((match.start(),match.end(),"headache",match[0]))
         for code, pattern in (
-            ("headache", r"\b(?:cai )?dau(?: (?:toi|tui|minh|em))?(?: (?:cu|van|dang|bi|lai|gio|thi|hoi|moi|bat dau)){0,3} (?:dau|nhuc|nhoi)\b"),
+            ("headache", r"(?<!bat )\b(?:cai )?dau(?: (?:toi|tui|minh|em))?(?: (?:cu|van|dang|bi|lai|gio|thi|hoi|moi|bat dau)){0,3} (?:dau|nhuc|nhoi)\b"),
             ("chest_pain", r"\bnguc(?: (?:cua )?(?:toi|tui|minh|em))?(?: (?:cu|van|dang|bi|lai|gio|thi|hoi)){0,3} (?:dau|tuc|nhoi)\b"),
             ("abdominal_pain", r"\bbung(?: (?:cu|van|dang|bi|lai|gio|thi|hoi|moi)){1,3} (?:dau|quan)\b"),
             ("burning_urination", r"\b(?:di )?tieu (?:vua |thi |la |thay |bi )+(?:buot|rat|dau)\b"),
@@ -989,7 +992,7 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
             ("bloody_stool", r"\b(?:di ngoai|di cau|dai tien)(?: (?:toi|tui|minh|em))? "
                              r"(?:bi |thay )?ra (?:(?:mot chut|mot it|chut|it|ti|nhieu) )?mau\b"),
             ("flank_pain", r"\b(?:dau|nhuc|nhoi) (?:o |vung )?hong lung\b"),
-            ("dizziness", rf"\bchoang(?=(?: nhe| mot chut)? (?:khi|luc) (?:dung (?:day|len)|{WAKING})\b)"),
+            ("dizziness", rf"\bchoang(?=(?: nhe| mot chut)? (?:khi|luc) (?:{_STANDING_MOTION}|{WAKING})\b)"),
         ):
             for match in re.finditer(pattern, clause):
                 if code == "burning_urination" and re.search(r"\brất\b", original_text(text, view.span(*match.span()))):
@@ -999,11 +1002,13 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
             span = view.span(*match.span())
             if not re.search(r"\b(?:đầu|đâu)\b", original_text(text, span)):
                 candidates.append((*match.span(), "sore_throat", match[0]))
-        for match in re.finditer(r"\bchoang\b(?! ngop)", clause):
+        for match in re.finditer(r"\b(?:choang(?! ngop)|quay quay)\b", clause):
             lead = clause[:match.start()]
-            if (_STANDING_LEAD.search(lead) or re.search(
+            after_correction = (match[0] == "choang" and re.fullmatch(r"\s*chi (?:hoi |thay )?", lead)
+                                and any(m["state"] == "absent" for m in all_mentions))
+            if (_STANDING_LEAD.search(lead) or after_correction or (match[0] == "choang" and re.search(
                     rf"\b{WAKING}(?: (?:thi|la|toi|tui|minh|em|thay|cam thay|bi|hoi|rat|khong|chua|chang)){{0,5}}\s*$",
-                    lead)):
+                    lead))):
                 candidates.append((*match.span(), "dizziness", match[0]))
         for match in re.finditer(r"\b(?:lien tuc|thuong xuyen) di tieu\b", clause):
             candidates.append((*match.span(), "frequent_urination", match[0]))
@@ -1077,12 +1082,18 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                        "confidence": None, "experiencer": "other" if allow_other_subject else "self",
                        "temporal": "past" if past else "current",
                        "severity": "high" if intensity > 1 else "low" if intensity < 1 else "unspecified"}
-            if code == "dizziness" and state == "present" and (
-                    _STANDING_LEAD.search(prefix) or _STANDING_TRIGGER.search(event_suffix)):
-                if _DIZZINESS_NOT_PASSING.search(event_suffix):
-                    mention["persistent_on_standing"] = True
-                elif _DIZZINESS_BRIEF.search(event_suffix):
-                    mention["persistent_on_standing"] = False
+            if code == "dizziness" and state == "present":
+                before = _STANDING_LEAD.search(prefix)
+                after = _STANDING_TRIGGER.search(event_suffix)
+                if motion := before or after:
+                    start, end = motion.span("motion")
+                    shift = 0 if before else finish
+                    if source := view.span(start + shift, end + shift):
+                        mention["circumstance"] = text[slice(*source)]
+                    if _DIZZINESS_NOT_PASSING.search(event_suffix):
+                        mention["persistent_on_standing"] = True
+                    elif _DIZZINESS_BRIEF.search(event_suffix):
+                        mention["persistent_on_standing"] = False
             if code == "fever" and state == "present":
                 clause_end = mention["clause_span"]
                 if clause_end and re.match(r"\s*,?\s*(?:nhung|chu|ma) (?:khong|chang) (?:con )?cao nua\b",
@@ -1116,10 +1127,12 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
         if not (previous and previous["temporal"] == "current" and mention["temporal"] == "past"
                 and mention["state"] == "unknown"):
             by_code[code] = mention
-    if len(by_code) == 1 and re.search(r"\b(?:nhung|con) (?:(?:hom )?nay|gio|bay gio) (?:da )?(?:het|khoi)(?: roi)?\s*[.!?]?\s*$", folded.text):
+    if len(by_code) == 1 and re.search(
+            r"\b(?:nhung|con|ma) (?:(?:hom )?nay|gio|bay gio) (?:da )?(?:het|khoi)(?: roi)?\s*[.!?]?\s*$",
+            folded.text):
         mention = next(iter(by_code.values()))
-        if mention["temporal"] == "past" and mention["state"] in {"present", "unknown"}:
-            mention["state"] = "resolved"
+        if mention["state"] == "present" or (mention["state"] == "unknown" and mention["temporal"] == "past"):
+            mention.update(state="resolved", temporal="current")
     # Fever levels refer to one observation; a newer general denial also clears high fever.
     if "high_fever" in by_code and by_code["high_fever"]["state"] == "present" and "fever" not in by_code:
         by_code["fever"] = {**by_code["high_fever"], "code": "fever", "implied_by": "high_fever"}

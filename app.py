@@ -46,8 +46,9 @@ from conversation import (
     test_result_fragment, visible_fact_items,
 )
 from chatbot import (FIELDS, INFORMATIONAL_INTENTS, assess_case, chat_intent, compose_reply, contextual_assessment,
-                     dialogue_reply, duration_answer, duration_kind, episode_answer, focus_reply, guidance, next_question, remember, reported_definitions, symptom_times,
-                     swallowing_pain_reply, temperature_needed, understand_automatic, update_profile)
+                     dialogue_reply, duration_answer, duration_kind, episode_answer, focus_reply, guidance, next_question,
+                     onset_correction, onset_target, remember, reported_definitions, swallowing_pain_reply, symptom_details,
+                     symptom_times, temperature_needed, understand_automatic, update_profile)
 from diagnosis import local_model, model_availability
 from diagnosis_data import DDX_SOURCE, DEMO_LABELS
 from intent_router import emotion_kind, route_turn, side_reply
@@ -58,6 +59,7 @@ from nlp import (DIFFICULTY_SWALLOWING, SWALLOWING_PAIN, extract_symptoms_with_c
 from safety import (assess_safety, emergency_reply, medical_review, medical_review_reply, review_action,
                     safety_check_is_current, safety_report)
 from storage import Store
+from symptom_slots import episode_length, headache_location, store_slots
 
 app = Flask(__name__)
 
@@ -265,7 +267,8 @@ def chat():
     if turn_id is not None and (not isinstance(turn_id, str) or not re.fullmatch(r"[a-f0-9]{32}", turn_id)):
         return jsonify(error="invalid_turn_id", reply="Mã lượt hội thoại không hợp lệ."), 400
     context_bound = bool(short_answer_state(message) or test_result_fragment(message)
-                         or dialogue_move(message) or duration_answer(message))
+                         or dialogue_move(message) or duration_answer(message) or onset_correction(message)
+                         or headache_location(message, standalone=True) or episode_length(message, answer=True))
     for _ in range(1 if context_bound else 3):
         try:
             return chat_turn(message, intent, turn_id)
@@ -332,11 +335,11 @@ def chat_turn(message, intent, turn_id):
             reply = "Mô tả có nhắc đến người khác. Bạn có thể bắt đầu phiên mới để ghi riêng triệu chứng của người đó."
         dialogue = dialogue_outcome(conv, "emergency" if conv.get("urgent") else
                                     "emergency_other" if other_flags else "medical_review" if other_review else "other_report")
-        remember(conv, original_message, reply)
+        reply = remember(conv, original_message, reply)
         save_session(conv)
         return jsonify(reply=reply, primary_intent="health_information" if hypothetical and not delivered["urgent"] else "medical_symptom",
                        urgent=delivered["urgent"], safety=delivered,
-                       facts=conv["facts"], turn=conv["turn_count"],
+                       facts=conv["facts"], symptom_details=symptom_details(conv), turn=conv["turn_count"],
                        symptoms=symptoms_to_vietnamese(conv["confirmed_symptoms"]),
                        denied=symptoms_to_vietnamese(conv["denied_symptoms"]),
                        resolved=symptoms_to_vietnamese(conv["resolved_symptoms"]),
@@ -369,6 +372,17 @@ def chat_turn(message, intent, turn_id):
                                in_medical_context=bool(conv["facts"]))
     baseline_understood["age_update"] = age_update
     codes = {code for field in FIELDS.values() for code in baseline_understood.get(field, ())}
+    pending_field = prior_question.get("field")
+    blocked_slot = paused or safety_pending or bool(other_reports)
+    baseline_understood["block_relative_slots"] = blocked_slot
+    if not (codes or changes or informational or safety_pending or other_reports):
+        if correction := onset_correction(message, conv):
+            baseline_understood["onset_correction"] = correction
+        if not blocked_slot and "headache" in conv["confirmed_symptoms"]:
+            if pending_field == "headache_side" and (location := headache_location(message, standalone=True)):
+                baseline_understood["head_slot_answer"] = {"location": location}
+            if pending_field == "headache_episode" and (length := episode_length(message, answer=True)):
+                baseline_understood["head_slot_answer"] = {"episode_duration": length}
     if changes or (codes and (move != "vague" or codes != set(baseline_understood.get("unknown", ())))):
         move = None
     # Build a disposable case and check Safety before choosing a response route.
@@ -429,7 +443,9 @@ def chat_turn(message, intent, turn_id):
     if side_turn and not (baseline_guard["urgent"] or conv.get("urgent") or other_flags or other_review):
         reply = side_reply(conv, message, conversational_intent)
         # Một câu hỏi ngoài lề có thể khiến câu đáp ngắn mất tham chiếu.
-        competing_question = message.rstrip().endswith("?") or re.search(r"\b(?:khong|hong)(?: vay)?[!. ]*$", fold_text(message))
+        competing_question = message.rstrip().endswith("?") or re.search(
+            r"\b(?:khong|hong)(?: vay)?[!. ]*$|\b(?:cho (?:toi|tui|minh|em) hoi|xin hoi)\b",
+            fold_text(message))
         interrupts = (conversational_intent != "off_topic" or competing_question or prior_question.get("field") == "age")
         keeps_context = (conversational_intent in {"acknowledgement", "confirm_reference", "condition_reference"}
                          or (paused and conversational_intent == "clarification"))
@@ -449,11 +465,12 @@ def chat_turn(message, intent, turn_id):
             side_processing["diagnosis"]["action"] = "prompt_review"
         conv["last_side_processing"] = side_processing
         dialogue = dialogue_outcome(conv, conversational_intent)
-        remember(conv, original_message, reply)
+        reply = remember(conv, original_message, reply)
         save_session(conv)
         return jsonify(reply=reply, primary_intent=primary, conversation_intent=conversational_intent,
                        intent=intent or primary, turn=conv["turn_count"], urgent=False, safety=safety_view(conv),
-                       facts=conv["facts"], symptoms=symptoms_to_vietnamese(conv["confirmed_symptoms"]),
+                       facts=conv["facts"], symptom_details=symptom_details(conv),
+                       symptoms=symptoms_to_vietnamese(conv["confirmed_symptoms"]),
                        denied=symptoms_to_vietnamese(conv["denied_symptoms"]), resolved=symptoms_to_vietnamese(conv["resolved_symptoms"]),
                        unknown=symptoms_to_vietnamese(conv["unknown_symptoms"]), language_entities=other_entities,
                        followup=None, pending_question=conv.get("pending_question"), results=conv.get("last_results", []), dialogue=dialogue,
@@ -482,8 +499,13 @@ def chat_turn(message, intent, turn_id):
             understood["unknown"].extend(sorted(conflicts))
         if conversational_intent == "onset_revision":
             understood["onset_answer"] = duration_answer(message)
+        if conversational_intent == "onset_correction":
+            _, understood["onset_answer"] = understood["onset_correction"]
         update_profile(conv, message, understood)
         merge_facts(conv, understood)
+        for code, slots in understood.get("fact_slot_values", {}).items():
+            if code in conv["confirmed_symptoms"]:
+                store_slots(conv["facts"][code], slots, conv["turn_count"])
         if conversational_intent == "episode_timing":
             episode = episode_answer(message)
             symptom = visible_symptom_codes(conv["confirmed_symptoms"])[0]
@@ -495,18 +517,22 @@ def chat_turn(message, intent, turn_id):
             conv["facts"][conv["confirmed_symptoms"][0]]["circumstance"] = onset_context
             conv["pending_question"] = prior_question
         if not codes and (onset := understood.get("onset_answer")):
-            candidates = (["abdominal_pain"] if prior_question.get("field") == "abdominal_duration"
-                          and "abdominal_pain" in conv["confirmed_symptoms"] else conv["confirmed_symptoms"])
-            if len(candidates) == 1:
-                fact = conv["facts"][candidates[0]]
-                fact["duration"], onset_context = onset
-                fact["time_kind"] = duration_kind(fact["duration"])
+            correction = understood.get("onset_correction")
+            target = correction[0] if correction else onset_target(conv, prior_question)
+            if target:
+                fact = conv["facts"][target]
+                when, onset_context = onset
+                evidence = when if when in message else message
+                store_slots(fact, {"duration": (when, evidence)}, conv["turn_count"])
+                fact["time_kind"] = duration_kind(when)
                 if onset_context:
                     context = fact.get("circumstance")
                     if not context:
                         fact["circumstance"] = onset_context
                     elif onset_context.casefold() not in context.casefold():
                         fact["circumstance"] = f"{context} · {onset_context}"
+                if correction and target == "abdominal_pain":
+                    conv["profile"]["abdominal_duration"] = when
         if conv["pending_question"] != (prior_question or None):
             conv.pop("pending_paused", None)
         pending_field = (conv.get("pending_question") or {}).get("field", "")
@@ -583,7 +609,8 @@ def chat_turn(message, intent, turn_id):
                 status = {"unknown": "age_unknown", "minor": "age_ineligible"}.get(age_scope(profile), "insufficient_evidence")
                 diagnosis = {"provider": "knowledge_base", "status": status}
         suggestions = understood.get("language_suggestions", [])
-        has_update = changes or conv["profile_updates"] or any(understood.get(field) for field in FIELDS.values())
+        has_update = (changes or conv["profile_updates"] or understood.get("fact_slot_values")
+                      or any(understood.get(field) for field in FIELDS.values()))
         clarify = (conversational_intent == "symptoms" and not has_update
                    and (not suggestions or inference.get("priority"))
                    and (present or conv.get("reported_conditions") or conv.get("pending_question")
@@ -637,6 +664,10 @@ def chat_turn(message, intent, turn_id):
         elif conversational_intent == "onset_unknown" and not inference.get("priority"):
             conv["pending_question"] = None
             reply = "Không sao, mình để trống thời điểm bắt đầu. Nếu nhớ ra, bạn có thể bổ sung sau."
+        elif conversational_intent == "onset_correction" and not inference.get("priority"):
+            code, (when, _) = understood["onset_correction"]
+            sign = symptoms_to_vietnamese([code])[0].lower()
+            reply = f"Mình đã sửa mốc bắt đầu {sign} thành “{when}”."
         elif conversational_intent == "temperature_unavailable" and not inference.get("priority"):
             conv["pending_question"] = None
             reply = "Mình ghi nhận bạn chưa có số đo. Bạn có thể bổ sung nếu đo được hoặc báo số đo khi đi khám."
@@ -671,8 +702,9 @@ def chat_turn(message, intent, turn_id):
             mentions = understood.get("mentions", ())
             repeated = (conversational_intent == "symptoms" and mentions and codes and not conv["profile_updates"]
                         and not changes and all(previous_facts.get(code, {}).get("state") == "present"
-                            and {k: v for k, v in previous_facts[code].items() if k != "turn"}
-                            == {k: v for k, v in conv["facts"][code].items() if k != "turn"} for code in codes))
+                            and {k: v for k, v in previous_facts[code].items() if k not in {"turn", "slot_evidence"}}
+                            == {k: v for k, v in conv["facts"][code].items() if k not in {"turn", "slot_evidence"}}
+                            for code in codes))
             repeated_onset = repeated and any(m.get("duration") for m in mentions)
             if ((conversational_intent == "symptoms" and (present or suggestions or changes) and not repeated_onset)
                 or (conversational_intent == "assessment" and (changes or not inference["results"] and temperature_needed(conv)))
@@ -691,6 +723,21 @@ def chat_turn(message, intent, turn_id):
                     reply = f"Mình vẫn ghi nhận {labels.lower()}. Bạn có thể kể thêm nếu có thay đổi."
             elif understood.get("onset_answer") and not inference.get("priority") and not inference["results"]:
                 reply = f"Mình ghi nhận mốc thời gian bạn kể là “{understood['onset_answer'][0]}”."
+            head_slot = understood.get("fact_slot_values", {}).get("headache", {})
+            if (conversational_intent == "symptoms" and head_slot.keys() & {"location", "episode_duration", "frequency"}
+                    and not repeated
+                    and not inference.get("priority") and not inference["results"]):
+                head_note = []
+                if location := head_slot.get("location"):
+                    head_note.append(f"vị trí đau đầu ở {location[0]}")
+                if length := head_slot.get("episode_duration"):
+                    head_note.append(f"mỗi cơn kéo dài {length[0]}")
+                if frequency := head_slot.get("frequency"):
+                    head_note.append(f"tần suất {frequency[0]}")
+                if added_signs:
+                    reply += "\n\nMình ghi nhận " + " và ".join(head_note) + "."
+                else:
+                    reply = "Mình ghi nhận " + " và ".join(head_note) + "."
             if primary == "medical_symptom" and emotion_kind(fold_text(message)):
                 reply = "Mình nghe là chuyện này cũng đang làm bạn lo. " + reply
             if followup:
@@ -701,7 +748,9 @@ def chat_turn(message, intent, turn_id):
         elif clarify:
             conv.pop("focus", None)
     if newly_resolved and present and not (guard["urgent"] or other_flags):
-        reply += "\n\nĐã ghi nhận triệu chứng đã hết: " + ", ".join(newly_resolved) + "."
+        note = "Đã ghi nhận triệu chứng đã hết: " + ", ".join(newly_resolved) + "."
+        fallback = "Thông tin bạn đã cung cấp vẫn được giữ nguyên."
+        reply = (note + reply[len(fallback):]) if reply.startswith(fallback) else (reply + "\n\n" + note)
     swallowing = swallowing_difficulty_state(message) if clinical else None
     if (swallowing and swallowing["state"] == "present" and conversational_intent != "swallowing_question"
             and not (guard["urgent"] or other_flags)):
@@ -739,7 +788,7 @@ def chat_turn(message, intent, turn_id):
     conv["last_results"] = summaries
     conv["last_dialogue_move"] = move
     dialogue = dialogue_outcome(conv, executed_action or conversational_intent)
-    remember(conv,original_message,reply)
+    reply = remember(conv, original_message, reply)
     save_session(conv)
     def event(item):
         return "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
@@ -751,7 +800,8 @@ def chat_turn(message, intent, turn_id):
                          unknown=symptoms_to_vietnamese(conv.get("unknown_symptoms",[])),
                          turn=conv["turn_count"], intent="symptom", primary_intent=primary, conversation_intent=conversational_intent,
                          llm_fallback=wording["status"]=="fallback",processing=processing,
-                         followup=followup, pending_question=conv.get("pending_question"), facts=conv["facts"], dialogue=dialogue,
+                         followup=followup, pending_question=conv.get("pending_question"), facts=conv["facts"],
+                         symptom_details=symptom_details(conv), dialogue=dialogue,
                          language_entities=literal_entities,
                          language_candidates=original_annotations(
                              self_view, original_message, understood.get("language_candidates", ())),
@@ -788,14 +838,9 @@ def case_summary():
     from nlp import SYMPTOM_DISPLAY
     lines = ["Y-AI — TÓM TẮT THÔNG TIN TRƯỚC KHI KHÁM", "Số lượt: " + str(conv["turn_count"])]
     lines.extend(symptom_times(conv))
-    if not conv["facts"].get("abdominal_pain", {}).get("duration") and conv.get("profile", {}).get("abdominal_duration"):
-        lines.append("Thời gian đau bụng: " + conv["profile"]["abdominal_duration"])
     if (temperature := conv["profile"].get("temperature_c")) is not None:
         lines.append("Nhiệt độ đã báo — " + format_temperature(temperature))
-    if (side := conv["profile"].get("headache_laterality")) is not None:
-        lines.append("Bên đau đầu: " + side)
-    for key,label in [("impact","Mức ảnh hưởng sinh hoạt"),("headache_side","Vị trí đau đầu"),
-                      ("headache_quality","Tính chất đau đầu"),("abdominal_location","Vị trí đau bụng"),
+    for key,label in [("impact","Mức ảnh hưởng sinh hoạt"),("headache_quality","Tính chất đau đầu"),
                       ("bowel_form","Tính chất phân"),("bowel_frequency","Tần suất đi ngoài")]:
         if conv.get("profile",{}).get(key):
             lines.append(label+": "+str(conv["profile"][key]))
@@ -819,7 +864,8 @@ def case_summary():
     paused = bool(conv.get("pending_question") and conv.get("pending_paused"))
     dialogue = {"action": last_action, "pending_paused": paused} if last_action or paused else None
     return jsonify(summary_text="\n".join(lines), urgent=bool(conv.get("urgent")), safety=safety_view(conv),
-                   facts=conv["facts"], symptoms=symptoms_to_vietnamese(conv["confirmed_symptoms"]),
+                   facts=conv["facts"], symptom_details=symptom_details(conv),
+                   symptoms=symptoms_to_vietnamese(conv["confirmed_symptoms"]),
                    denied=symptoms_to_vietnamese(conv["denied_symptoms"]),
                    resolved=symptoms_to_vietnamese(conv["resolved_symptoms"]),
                    unknown=symptoms_to_vietnamese(conv.get("unknown_symptoms", [])),

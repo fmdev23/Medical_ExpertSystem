@@ -2,7 +2,7 @@
 import re
 
 from chatbot import (CIRCUMSTANCE, FIELDS, IMPACT_STATEMENT, INFORMATIONAL_INTENTS, MENTAL_CONTEXT_SIGNS, detail_duration, duration_answer, episode_answer,
-                     mentioned_topics, mental_health_concern)
+                     mentioned_topics, mental_health_concern, onset_target)
 from conversation import dialogue_phrase
 from medical_entities import find_entities
 from nlp import (DIFFICULTY_SWALLOWING, SWALLOWING_DIFFICULTY, extract_symptoms_with_context, factual_text, fold_assertions,
@@ -66,6 +66,8 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
     if re.search(r"\b(?:bo qua|doi chu de|chuyen chu de|(?:khong|hong) muon (?:noi|ke|tra loi))\b", phrase) and not has_physical:
         return "casual", "pause"
     if not has_physical and not changes:
+        if re.fullmatch(r"(?:cho (?:toi|tui|minh|em) )?hoi (?:them|chut|mot cau) (?:duoc|dang)(?: (?:khong|hong))?", phrase):
+            return "casual", "ask_permission"
         if re.fullmatch(r"(?:da[, ]+)?(?:(?:xin |tam biet |xin tam biet )?chao(?: (?:tam biet|ban|nha|nhe|buoi sang))?"
                         r"(?: nghen)?(?:[, ]+(?:(?:ban )?dang lam gi(?: vay)?|"
                         r"(?:(?:toi|tui|minh|em) )?(?:muon )?hoi (?:chut|ti|mot (?:chut|cau))"
@@ -143,9 +145,13 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
             and re.fullmatch(r"(?:da[, ]+)?(?:chua(?: do)?|khong do|khong (?:nho|biet))(?: roi| dau)?", phrase)):
         return "clarification", "temperature_unavailable"
     # Match the kind of pending question before accepting a fragment.
-    about_time = duration_answer(text)
-    if pending.get("field") in {"duration", "abdominal_duration", "headache_episode"} and about_time and not has_physical:
+    if understood.get("onset_correction"):
+        return ("clarification", "onset_correction") if understood["onset_correction"][0] else ("unknown", "slot_reference")
+    if understood.get("head_slot_answer"):
         return "clarification", "symptoms"
+    about_time = duration_answer(text)
+    if pending.get("field") in {"duration", "abdominal_duration"} and about_time and not has_physical:
+        return ("clarification", "symptoms") if onset_target(conv, pending) else ("unknown", "slot_reference")
     active = conv["confirmed_symptoms"]
     if not (codes or changes or conv.get("pending_paused") or conv.get("focus") == "mental_health") and episode_answer(text):
         recent_focus = [code for code in visible_symptom_codes(active) if
@@ -193,8 +199,8 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
         return "clarification", "clarification"
     if codes or SIGN_MENTION.search(phrase):
         return "medical_symptom", "symptoms"
-    if pending and conv["facts"] and re.search(r"\b(?:ben (?:trai|phai)|hai ben|(?:quanh|qanh) ron|tren ron|duoi ron|"
-                                                r"phut|giay|anh huong|ngu|lam viec|sinh hoat)\b", phrase):
+    if pending and conv["facts"] and re.search(r"\b(?:(?:quanh|qanh) ron|tren ron|duoi ron|"
+                                                r"anh huong|ngu|lam viec|sinh hoat)\b", phrase):
         return "clarification", "symptoms"
     if conv["facts"] and not conv.get("pending_paused") and (about_time or re.search(
             r"\b(?:ngu khong (?:yen|duoc)|khong ngu duoc|anh huong (?:den )?(?:viec )?(?:ngu|sinh hoat|lam viec))\b", phrase)):
@@ -207,6 +213,10 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
 
 
 def side_reply(conv, text, detail):
+    if detail == "ask_permission":
+        return "Được chứ, bạn cứ hỏi tiếp nhé."
+    if detail == "slot_reference":
+        return "Bạn đang bổ sung thời điểm cho triệu chứng nào?"
     phrase = dialogue_phrase(text)
     if detail == "wellbeing_question":
         return "Bạn thấy không khỏe trong người, đang không ổn về tinh thần, hay cả hai? Bạn có thể kể trước điều làm bạn khó chịu nhất."

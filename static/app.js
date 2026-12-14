@@ -94,6 +94,22 @@ function tags(id,items,prefix=''){
 function updateFacts(meta){
   const present=meta.symptoms||[],denied=meta.denied||[],resolved=meta.resolved||[],unknown=meta.unknown||[];
   tags('symptom-tags',present,'Có: ');tags('denied-tags',denied,'Không: ');tags('resolved-tags',resolved,'Đã hết: ');tags('unknown-tags',unknown,'Chưa rõ: ');
+  const details=byId('symptom-details');
+  details.replaceChildren();
+  for(const group of meta.symptom_details||[]){
+    const heading=document.createElement('strong');
+    heading.textContent=group.label+(group.state==='resolved'?' · Đã hết':'');
+    const list=document.createElement('ul');
+    for(const item of group.details){
+      const line=document.createElement('li');
+      line.textContent=item.label+' — '+item.value;
+      list.appendChild(line);
+    }
+    const section=document.createElement('section');
+    section.dataset.symptom=group.code;
+    section.append(heading,list);
+    details.appendChild(section);
+  }
   const reports=(meta.reported_conditions||[]).map(item=>item.name+' · '+item.label);
   tags('reported-tags',reports);
   byId('reported-panel').hidden=!reports.length;

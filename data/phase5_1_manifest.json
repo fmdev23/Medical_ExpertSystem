@@ -1,0 +1,17 @@
+{
+  "version": "phase5.1-technical-v1",
+  "frozen_on": "2026-12-14",
+  "label_review": "needs_second_review",
+  "purpose": "Kiểm kỹ thuật hội thoại và đề xuất slot tiếng Việt. Không dùng để huấn luyện hay xác nhận khả năng lâm sàng.",
+  "external_scope": "Chỉ lượt có source=synthetic trong fixture đã khóa. Lượt tái hiện từ prompt được giữ ở phía local.",
+  "splits": {
+    "development": {
+      "path": "data/phase5_1_dialogues.jsonl",
+      "sha256": "74d57513cbfa091c154fa221f99253658c764694ef27461fd0801c2fa3d32b0f"
+    },
+    "challenge": {
+      "path": "data/phase5_1_challenge.jsonl",
+      "sha256": "de9f5cc199c4d955461a5867172d57ed58c3084344e4565bae62703379f926c6"
+    }
+  }
+}
