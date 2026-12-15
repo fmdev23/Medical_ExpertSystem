@@ -82,6 +82,20 @@ def safety_check_is_current(conv):
     return asked is not None and (asked is True or asked == conv.get("turn_count", 0) - 1)
 
 
+def safety_case(conv, understood):
+    """Retain precautions for locally observed possible signs without confirming them."""
+    possible = [item for item in understood.get("mentions", ())
+                if item.get("assertion_reason") == "tentative_current_report" and item["state"] == "unknown"
+                and item.get("method") != "semantic_reconciled"]
+    if not possible:
+        return conv
+    present = set(conv["confirmed_symptoms"])
+    return {**conv, "confirmed_symptoms": list(present | {item["code"] for item in possible}),
+            "intensities": {**{item["code"]: item["intensity"] for item in possible}, **conv["intensities"]},
+            "facts": {**conv["facts"], **{item["code"]: {"state": "present"}
+                                        for item in possible if item["code"] not in present}}}
+
+
 def asserted(clause, match):
     # Scope the negative cue to this sign, including a list such as “không X hay Y”.
     prefix = re.split(r"\b(?:roi|van|lai|dot nhien|bat dau|chuyen sang|nhung|thi thay|thi bi)\b", clause[:match.start()])[-1]

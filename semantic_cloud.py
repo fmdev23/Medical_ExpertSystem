@@ -162,12 +162,19 @@ def contextual_body(candidate, text, *, known, pending, multilabel=True):
                    "Nếu sai loại thông tin, có chủ thể khác hoặc đổi chủ đề thì để answer rỗng.")
     if multilabel:
         prompt += (" Thêm intents là các nhãn đồng thời. Có thể đồng thời kể triệu chứng, kể cảm xúc và hỏi. "
-                   "affect chỉ chứa cảm xúc hiện tại được chính người nói kể, mỗi mục có kind và evidence nguyên văn. "
+                   "Không dừng sau triệu chứng đầu. Tách mỗi dấu hiệu theo chủ thể và mệnh đề. "
+                   "Nếu người dùng nói họ nghĩ hoặc có thể đang có dấu hiệu, dùng unknown. Nếu họ lo sẽ gặp dấu hiệu, "
+                   "ghi cảm xúc, không tạo fact present hoặc absent cho dấu hiệu chưa xảy ra. "
+                   "affect chứa quan sát cảm xúc do chính người nói kể, mỗi mục có kind và evidence nguyên văn. "
+                   "Giữ cả từ chỉ thời điểm hoặc phủ định cảm xúc nếu có. "
+                   "Cảm xúc thông thường chỉ vào affect. Khó ngủ do người dùng kể riêng vẫn có thể vào facts. "
                    "Không suy diễn bệnh tâm thần, không coi buồn nôn hoặc buồn ngủ là buồn bã. "
+                   "Chọn đoạn chứng cứ ngắn nhất vẫn chứa dấu hiệu và các từ cần để xác định trạng thái; không lặp cả lượt. "
                    "style chỉ chọn reflect để kết nối cảm xúc với phần sức khỏe, brief để ghi nhận ngắn, hoặc none. "
                    "Chỉ đề xuất cách mở đầu, để quy tắc địa phương quyết định dữ kiện, cảnh báo và câu hỏi.")
         token_field = "max_completion_tokens" if candidate.provider == "groq" else "max_tokens"
-        body[token_field] = 512
+        # Longer utterances can contain several facts, slots and affect items.
+        body[token_field] = 768 if len(text) >= 65 else 512
     body["messages"][0]["content"] = prompt
     if candidate.structured:
         schema = body["response_format"]["json_schema"]

@@ -161,7 +161,7 @@ def detail_duration(text):
     if since_event:
         return since_event[0]
     number = r"(?:\d+|m[ộo]t|hai|ba|b[ốo]n|n[ăa]m|s[áa]u|b[ảa]y|t[áa]m|ch[íi]n|v[àa]i|m[ấa]y)"
-    unit = r"(?:ng[àa]y|tu[ầa]n|th[áa]ng|gi[ờo]|ti[ếe]ng|h[ôo]m|b[ữu]a)"
+    unit = r"(?:ng[àa]y|tu[ầa]n|th[áa]ng|gi[ờo]|ti[ếe]ng|h[ôo]m|b[ữu]a|[đd][êe]m)"
     duration = re.search(
         rf"\b({number})(?:\s*(?:[-–]|\bđến\b)\s*({number})|\s+({number}))?"
         rf"\s*({unit})(?:\s+(nay|rày|trước|truoc))?\b", text, re.I
@@ -774,21 +774,6 @@ def reconcile_semantic_slots(text, conv, understood, proposal):
             checked, key = (location or (None,))[0], field
         if checked and key not in conv["facts"].get(code, {}):
             understood.setdefault("fact_slot_values", {}).setdefault(code, {}).setdefault(key, (checked, evidence))
-
-
-def semantic_clarification(text, conv, proposal):
-    """A model-only reading earns a question, even with a verbatim excerpt."""
-    from providers import _ROUTINE_HINTS
-    if (proposal["intent"] != "medical_symptom" or proposal["subject"] != "self" or factual_text(text) != text
-            or conv.get("pending_question") or text.rstrip().endswith("?")):
-        return None
-    for fact in proposal["facts"]:
-        code, evidence = fact["code"], fact["evidence"]
-        if (fact["subject"] == "self" and fact["state"] in {"present", "unknown"} and code in _ROUTINE_HINTS
-                and code not in conv["facts"] and len(evidence.split()) >= 2 and text.count(evidence) == 1
-                and not re.search(r"\b(?:khong|chua|het|chang|gia su)\b", fold_assertions(text))):
-            return code
-    return None
 
 
 def update_profile(conv, text, understood=None):
@@ -1504,7 +1489,13 @@ def _assessment_reply(conv, inference, intent, text, *, added_signs=()):
     labels = display if intent == "assessment" else ", ".join(symptoms_to_vietnamese(displayed))
     duration = conv["facts"][displayed[0]].get("duration") if len(displayed) == 1 and intent != "assessment" else None
     acknowledgement = "Mình ghi nhận thêm " if incremental else "Mình ghi nhận "
-    lines = [acknowledgement + "**" + labels + "**" + (" trong khoảng " + duration if duration else "") + "."]
+    timing_note = ""
+    if duration:
+        fact = conv["facts"][displayed[0]]
+        already_qualified = re.match(r"^(?:tu|khoang|chung)\b", fold_text(duration), re.I)
+        prefix = "" if already_qualified else ("khoảng " if fact.get("time_kind") == "elapsed" else "từ ")
+        timing_note = " " + prefix + duration
+    lines = [acknowledgement + "**" + labels + "**" + timing_note + "."]
     if intent == "assessment" and not complaint_path(conv):
         lines.append("Các dấu hiệu hiện có chưa đủ để nêu một nguyên nhân cụ thể. "
                      "Nếu triệu chứng kéo dài, tăng lên hoặc ảnh hưởng sinh hoạt, bạn nên đi khám và mang theo tóm tắt phiên này.")

@@ -232,7 +232,7 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
     ],
     "restlessness": [
         "khó ngủ", "trằn trọc", "bồn chồn không yên",
-        "ngủ không được", "khó nghỉ ngơi",
+        "ngủ không được", "không ngủ được", "ngủ không ngon", "khó nghỉ ngơi",
         "restlessness", "insomnia", "can't sleep",
     ],
     "mood_swings": [
@@ -673,7 +673,7 @@ def _context_patterns():
 
 _QUOTED = re.compile(r"“[^”]*”|«[^»]*»|\"[^\"]*\"|‘[^’]*’|(?<!\w)'[^'\n]+'(?!\w)")
 _QUOTE_FRAME = re.compile(
-    r"\b(?:doc|dua|lay) (?:mot )?(?:vi du|dong|cau|cum tu|bai mau)|"
+    r"\b(?:doc(?: thay)?|dua|lay) (?:mot )?(?:vi du|dong|cau|cum(?: tu)?|tu khoa|bai mau)\b|"
     r"\b(?:doc|xem|tham khao|trich tu) (?:trong |mot )?(?:huong dan|tai lieu|bai viet|bai bao|sach)\b|"
     r"\b(?:trong|tren) (?:bai viet|bai bao|tai lieu|sach|mang) (?:co|ghi|viet) (?:dong|cau|doan)\b|"
     r"\b(?:trich|bai mau|nguoi ta viet|vi du|chang han|cum tu)\b|\bcau\s*$"
@@ -682,7 +682,7 @@ _NON_FACTUAL = re.compile(
     r"\b(?:neu|gia su|vi du|chang han|gia dinh|mai lo)\b|"
     r"\b(?:ngay mai|mai|mot) (?:(?:toi|tui|minh|em) )?(?:ma|se (?:bi|mac))\b|"
     r"\b(?:doc|nghe|thay) (?:(?:tren mang|tren bao|trong bai(?: viet)?) )?(?:thay )?"
-    r"(?:chu|cum tu|thuat ngu|nguoi ta (?:noi|ke|bao)|thien ha (?:noi|ke)|noi rang)\b"
+    r"(?:chu|cum(?: tu)?|tu khoa|thuat ngu|nguoi ta (?:noi|ke|bao)|thien ha (?:noi|ke)|noi rang)\b"
 )
 _FACTUAL_RETURN = re.compile(
     r"\b(?:nhung|con|ma)\s+(?=(?:thuc ra|that ra|thuc te|hien tai|hien gio|bay gio|gio)\b)|"
@@ -719,6 +719,10 @@ _ADJACENT_RECOVERY = re.compile(
 )
 _UNCERTAIN_ASSERTION = re.compile(r"\b(?:khong ro|chua ro|(?:khong|chua) chac|khong biet|chua biet|"
                                   r"chang ro|chang chac|chang biet|co le|hinh nhu)\b")
+_TENTATIVE_REPORT = re.compile(
+    r"\b(?:co the|nghi(?: la| rang)?) (?:(?:toi|tui|minh|em) )?(?:bi|mac|co|thay)\s*$"
+)
+_FUTURE_REPORT = re.compile(r"\b(?:se|sap) (?:bi|mac|co|gap)\s*$")
 _DIZZINESS_NOT_PASSING = re.compile(r"\b(?:khong|chua) (?:het|dut|qua)(?: mai)?\b")
 _DIZZINESS_BRIEF = re.compile(r"\b(?:het ngay|thoang qua|(?:vai|may) giay)\b")
 SWALLOWING_PAIN = re.compile(
@@ -787,6 +791,8 @@ def _assertion_views(folded):
     negative = (r"\s*(?:(?:toi|tui|minh|em)\s+)?"
                 r"((?:khong|chang) phai (?:khong|chang|chua)|"
                 r"khong(?: con| co| bi)?|chua(?: ro| biet| chac)?|chang|da het|het|da khoi)\b")
+    tentative = (r"\s*(?:(?:toi|tui|minh|em)\s+)?"
+                 r"((?:co the|nghi(?: la| rang)?) (?:(?:toi|tui|minh|em) )?(?:bi|mac|co|thay))\b")
     boundaries = (r"\b(?:nhung|ma|(?:cho|chu)(?=\s+khong\b)|hien tai|hien|"
                   r"(?<!toi )(?<!den )bay gio|sau do|(?<!khong )(?<!tung )con(?!\s+cao\b))\b")
     for sentence in _factual_views(folded):
@@ -795,6 +801,7 @@ def _assertion_views(folded):
             separator += "|" + CURRENT_SHIFT
         for segment in sentence.split(separator):
             inherited = ""
+            uncertainty = ""
             history = ""
             for view in segment.split(r"\bva\b"):
                 clause = view.text
@@ -813,6 +820,12 @@ def _assertion_views(folded):
                     view = view.sub(r"^", inherited + " ")
                 else:
                     inherited = ""
+                if tentative_cue := re.match(tentative, clause):
+                    uncertainty = tentative_cue[1]
+                elif uncertainty and not (cue or inherited or re.match(reset, clause)):
+                    view = view.sub(r"^", uncertainty + " ")
+                else:
+                    uncertainty = ""
                 yield view
 
 
@@ -968,7 +981,8 @@ def _swallowing_mentions(text, folded):
     return mentions
 
 
-def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = False, excluded_terms=()) -> Dict:
+def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = False, excluded_terms=(),
+                                  contextual_cues=()) -> Dict:
     """Extract explicit mentions and use the latest clause for each symptom.
 
     This deterministic baseline is deliberately conservative about hypothetical
@@ -991,9 +1005,16 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                     and not re.search(r"\b(?:muon hoi|hoi ve|trieu chung cua|gia su|neu|gia dinh)\b", clause)):
                 empty["unparsed_complaint"] = True
             continue
-        view = next(view.split(r"\b(?:co phai|co the bi|bi (?:benh|binh) gi)\b", maxsplit=1))
+        view = next(view.split(r"\b(?:co phai|bi (?:benh|binh) gi)\b", maxsplit=1))
         clause = view.text
         candidates = []
+        # A caller can locate a corroborated paraphrase. Assertion and scope
+        # still come from this parser, in the clause around the original span.
+        for code, span, pattern in contextual_cues:
+            for match in pattern.finditer(clause):
+                surface = view.span(*match.span())
+                if surface and span[0] <= surface[0] < surface[1] <= span[1]:
+                    candidates.append((*match.span(), code, match[0]))
         if not _UNRESOLVED_DESCRIPTION.search(folded.text):
             for match in _ABDOMINAL_DISCOMFORT.finditer(clause):
                 candidates.append((*match.span(), "abdominal_discomfort", match[0]))
@@ -1048,10 +1069,14 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
             ("bloody_stool", r"\b(?:di ngoai|di cau|dai tien)(?: (?:toi|tui|minh|em))? "
                              r"(?:bi |thay )?ra (?:(?:mot chut|mot it|chut|it|ti|nhieu) )?mau\b"),
             ("flank_pain", r"\b(?:dau|nhuc|nhoi) (?:o |vung )?hong lung\b"),
+            ("fatigue", r"\b(?:thay|toi|tui|minh|em|nguoi)(?: (?:thay|cam thay|cu|van|dang|rat|hoi|khong|chua)){0,4} (duoi suc)\b"),
             ("dizziness", rf"\bchoang(?=(?: nhe| mot chut)? (?:khi|luc) (?:{_STANDING_MOTION}|{WAKING})\b)"),
             ("shortness_of_breath", r"\b(?:hit )?tho khong (?:da|du hoi)\b"),
         ):
             for match in re.finditer(pattern, clause):
+                if code == "fatigue":
+                    candidates.append((*match.span(1), code, match[1]))
+                    continue
                 if code == "burning_urination" and re.search(r"\brất\b", original_text(text, view.span(*match.span()))):
                     continue
                 candidates.append((*match.span(), code, match[0]))
@@ -1088,6 +1113,8 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
         for index, (begin, finish, code, key) in enumerate(accepted):
             prefix = clause[:begin]
             suffix = clause[finish:accepted[index + 1][0]] if index + 1 < len(accepted) else clause[finish:]
+            if _FUTURE_REPORT.search(prefix):
+                continue
             if re.search(r"\b(?:khong|chang|chua) (?:phai )?(?:la )?(?:do|vi)(?: (?:bi|co|thay))?\s*$", prefix):
                 continue
             if (re.match(r"\s*(?:vu|chuyen|ve)\b", prefix) and re.match(r"\s+thi\s+(?:toi|tui|minh|em)\b", suffix)
@@ -1115,6 +1142,9 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
             elif (re.search(r"\b(?:khong|chang|chua|no|not|without)\b", uncertainty)
                   or re.fullmatch(r"\s+(?:la|thi) (?:khong|chua) co(?: (?:nghen|nhe|nha|dau))?\s*", suffix)):
                 state = "absent"
+            tentative_report = state == "present" and bool(_TENTATIVE_REPORT.search(uncertainty))
+            if tentative_report:
+                state = "unknown"
             # A keyword can itself encode a positive complaint, e.g. constipation.
             if state != "unknown" and key.startswith(("khong di ngoai", "khong muon an", "khong them an", "khong ngu", "khong cam nhan", "khong ngui")):
                 state = "present" if not re.search(r"\bkhong\b", prefix) else "absent"
@@ -1140,6 +1170,8 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                        "confidence": None, "experiencer": "other" if allow_other_subject else "self",
                        "temporal": "past" if past else "current",
                        "severity": "high" if intensity > 1 else "low" if intensity < 1 else "unspecified"}
+            if tentative_report:
+                mention["assertion_reason"] = "tentative_current_report"
             if state == "present" and _IMPROVING.search(prefix) and not re.search(r"\b(?:chua|khong) (?:do|bot)\s*$", prefix):
                 mention["trend"] = "improving"
             if state == "present" and code == "abdominal_discomfort" and span:

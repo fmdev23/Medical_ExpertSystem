@@ -45,6 +45,14 @@ try {
         const ms = performance.now() - before;
         const saved = await page.evaluate(() => requestJSON('/api/case'));
         const screen = await view(page);
+        const semantic = entry.meta.processing.semantic;
+        const trace = entry.meta.processing.trace;
+        records.push({ scenario: scenario.id, text: row.text, reply: entry.reply, transport: entry.transport,
+          turn: saved.turn, facts: saved.facts, pending: saved.followup, safety: saved.safety, semantic, trace, screen, ms,
+          wording: entry.meta.processing.wording_plan, affect_context: saved.affect_context,
+          reconciliation: entry.meta.processing.semantic_reconciliation,
+          turn_semantics: entry.meta.processing.turn_semantics,
+          fact_transitions: saved.fact_transitions });
         assert.deepEqual(entry.meta.facts, saved.facts);
         assert.deepEqual(entry.meta.symptom_details, saved.symptom_details);
         assert.deepEqual(screen.symptoms, saved.symptoms.map(name => 'Có: ' + name));
@@ -66,8 +74,6 @@ try {
         }
         if (row.trend) assert.equal(saved.facts.dizziness.trend, 'improving');
         if (row.urgent) assert.equal(saved.urgent, true);
-        const semantic = entry.meta.processing.semantic;
-        const trace = entry.meta.processing.trace;
         if (row.answeredField) {
           assert.equal(trace.steps.CONTEXT_RESOLUTION.answer, true);
           assert.equal(trace.steps.CONTEXT_RESOLUTION.field, row.answeredField);
@@ -91,10 +97,6 @@ try {
           }
         }
         if (cloud && row.urgent) assert.equal(semantic?.status, 'safety_first');
-        records.push({ scenario: scenario.id, text: row.text, reply: entry.reply, transport: entry.transport,
-          turn: saved.turn, facts: saved.facts, pending: saved.followup, safety: saved.safety, semantic, trace, screen, ms,
-          wording: entry.meta.processing.wording_plan, affect_context: saved.affect_context,
-          fact_transitions: saved.fact_transitions });
         if (row.screenshot) await screenshot(page, row.screenshot);
       }
       await screenshot(page, scenario.id);
@@ -123,6 +125,10 @@ try {
   }
   assert.deepEqual(errors, []);
   await writeFile(path, JSON.stringify({ product, records, controls, errors, captures }, null, 2), { flag: 'wx' });
+} catch (error) {
+  await writeFile(join(dirname(path), 'browser-failure.json'),
+    JSON.stringify({ records, errors, captures, failure: error.message }, null, 2), { flag: 'wx' });
+  throw error;
 } finally {
   await browser.close();
 }

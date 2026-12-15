@@ -25,7 +25,7 @@ _EXPLICIT_EPISODE = re.compile(
     rf" (?:chi |khoang |chung |duoc ){{0,2}}{_EPISODE_VALUE}{_EPISODE_END}\b"
 )
 _NEGATED = re.compile(r"\b(?:khong|chang|chua)(?: (?:phai|bi|dau|thay|co|he))*\s*$")
-_FREQUENCY = re.compile(r"\b(?:(?:\d+|mot|hai|ba|bon|nam|vai) lan moi (?:ngay|tuan)|tung con)\b")
+_FREQUENCY = re.compile(r"\b(?:(?:\d+|mot|hai|ba|bon|nam|vai) lan moi (?:ngay|tuan)|tung con|lau lau|thinh thoang)\b")
 _ABDOMINAL_REGIONS = (
     (r"\b(?:ha vi|(?:vung )?(?:bung )?duoi)(?: o)? ben phai\b|\bben phai (?:o )?(?:vung )?bung duoi\b", "bụng dưới bên phải"),
     (r"\b(?:tren ron|thuong vi)\b", "trên rốn"),

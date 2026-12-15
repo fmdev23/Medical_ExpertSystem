@@ -79,6 +79,9 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
         weather = True
     if (aside or weather) and not (has_physical or changes):
         return "off_topic", "off_topic"
+    if not (has_physical or changes) and any(
+            item["temporal"] == "current" and item["state"] == "resolved" for item in affect):
+        return "emotional_support", "mental_health"
     if not (has_physical or changes or feeling) and re.fullmatch(
             r"(?:(?:khong|hong) co gi(?: dau)?[, ]+)?(?:(?:tui|toi|minh|em) )?(?:chi )?hoi choi(?: thoi| do)?",
             phrase):

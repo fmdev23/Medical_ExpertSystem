@@ -55,6 +55,7 @@ jobs:
           python -B -m scripts.evaluate_phase3 --data data/phase3_followup_turns.jsonl --enforce --output artifacts/ci/phase3-followup.json
           python -B -m scripts.check_phase2_1_1_restart --suite data/phase2_1_1_regression.jsonl --output artifacts/ci/sqlite-restart.json
           python -B -m scripts.evaluate_phase2_1 --catalogue --output artifacts/ci/catalogue.json
+          python -B -m scripts.evaluate_phase5_3_3 --mode mock --enforce --output artifacts/ci/phase533
       - name: Upload test evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
