@@ -1,8 +1,8 @@
 """Conversation facts; explicit latest assertions override earlier states."""
 import re
 import unicodedata
-from nlp import (DIFFICULTY_SWALLOWING, assertion_clauses, extract_symptoms_with_context, factual_text,
-                 fold_assertions, reports_normal_swallowing, symptoms_to_vietnamese)
+from nlp import (DIFFICULTY_SWALLOWING, SYMPTOM_DISPLAY, assertion_clauses, extract_symptoms_with_context, factual_text,
+                 fold_assertions, reports_normal_swallowing, symptoms_to_vietnamese, visible_symptom_codes)
 
 
 REPORT_STATES = {
@@ -110,6 +110,49 @@ def new_conversation():
             "intensities": {}, "mention_counts": {}, "turn_count": 0,
             "asked_questions": [], "pending_question": None, "facts": {}, "unknown_symptoms": [],
             "method": "auto", "profile": {}, "messages": [], "reported_conditions": {}, "last_results": []}
+
+
+_QUESTION_FIELDS = {"duration": "onset", "abdominal_duration": "onset", "onset": "onset",
+                    "total_duration": "duration", "headache_side": "location", "abdominal_location": "location",
+                    "location": "location", "headache_episode": "episode_duration", "episode_duration": "episode_duration",
+                    "severity": "severity", "frequency": "frequency"}
+
+
+def question_context(conv):
+    """Read the stored question identity. Old SQLite sessions are adopted on the next write."""
+    question = conv.get("pending_question")
+    if not question:
+        return None
+    key = [question.get(part) for part in ("kind", "field", "symptom", "target_symptom", "text")]
+    old = conv.get("question_context") or {}
+    status = "paused" if conv.get("pending_paused") else "active"
+    if key == old.get("key"):
+        return {**old, "status": status}
+    field = question.get("field") or "detail"
+    kind = "presence" if question.get("symptom") else _QUESTION_FIELDS.get(field, field)
+    target = question.get("target_symptom") or question.get("symptom")
+    if not target and field.startswith(("headache_", "abdominal_")):
+        target = "headache" if field.startswith("headache_") else "abdominal_pain"
+    if not target and kind in _QUESTION_FIELDS.values():
+        active = visible_symptom_codes(conv.get("pending_topics") or conv["confirmed_symptoms"])
+        if len(active) == 1:
+            target = active[0]
+    turn = conv["turn_count"]
+    return {"id": f"q{turn}", "key": key, "field": kind, "target": target if target in SYMPTOM_DISPLAY else None,
+            "created_turn": turn, "status": status}
+
+
+def sync_question_context(conv, previous, *, answered=False):
+    current = question_context(conv)
+    if previous and (not current or current["key"] != previous["key"]):
+        conv["last_question"] = {"id": previous["id"], "field": previous["field"], "target": previous["target"],
+                                 "created_turn": previous["created_turn"], "closed_turn": conv["turn_count"],
+                                 "status": "answered" if answered else ("superseded" if current else "closed")}
+    if current:
+        conv["question_context"] = current
+    else:
+        conv.pop("question_context", None)
+    return current
 
 
 def dialogue_phrase(text):
@@ -381,7 +424,7 @@ def merge_facts(conv, result):
             item = dict(previous) if previous.get("state") == state == "present" else {}
             if state == "resolved" and previous.get("state") == "present":
                 item = {key: previous[key] for key in (
-                    "duration", "time_kind", "location", "episode_duration", "circumstance", "frequency", "slot_evidence"
+                    "duration", "time_kind", "location", "episode_duration", "elapsed_duration", "circumstance", "frequency", "slot_evidence"
                 ) if key in previous}
             item.update(state=state, turn=conv["turn_count"])
             if mention := mentions.get(code):
@@ -396,6 +439,8 @@ def merge_facts(conv, result):
                     item["circumstance"] = mention["circumstance"]
                 if state == "present" and mention.get("frequency"):
                     item["frequency"] = mention["frequency"]
+                if state == "present" and mention.get("trend"):
+                    item["trend"] = mention["trend"]
                 if state == "present" and mention.get("quality"):
                     item["quality"] = mention["quality"]
                 if state == "present" and "persistent_on_standing" in mention:

@@ -26,6 +26,17 @@ _EXPLICIT_EPISODE = re.compile(
 )
 _NEGATED = re.compile(r"\b(?:khong|chang|chua)(?: (?:phai|bi|dau|thay|co|he))*\s*$")
 _FREQUENCY = re.compile(r"\b(?:(?:\d+|mot|hai|ba|bon|nam|vai) lan moi (?:ngay|tuan)|tung con)\b")
+_ABDOMINAL_REGIONS = (
+    (r"\b(?:ha vi|(?:vung )?(?:bung )?duoi)(?: o)? ben phai\b|\bben phai (?:o )?(?:vung )?bung duoi\b", "bụng dưới bên phải"),
+    (r"\b(?:tren ron|thuong vi)\b", "trên rốn"),
+    (r"\b(?:quanh|qanh|vung) ron\b", "quanh rốn"),
+    (r"\b(?:duoi ron|bung duoi|ha vi)\b", "bụng dưới"),
+)
+_FREQUENCY_ANSWER = re.compile(r"(?:luc co luc khong|luc dau luc khong|thinh thoang|lau lau|lien tuc|thuong xuyen)")
+_SEVERITY_ANSWER = re.compile(
+    r"(?:muc do |muc )?(?:chi |hoi |rat )?(?:(?:dau|nhuc|kho chiu) )?"
+    r"(?P<degree>du|du doi|nang|nhe|vua|it)(?: lam| qua| thoi| mot chut)?"
+)
 
 
 def _clean_view(text):
@@ -39,7 +50,7 @@ def _surface(text, view, match, group=0):
 
 def headache_location(text, *, standalone=False):
     view = _clean_view(text)
-    value = re.sub(r"\s+(?:a|nha|nhe|nghen)$", "", view.text.strip(" .,!?…"))
+    value = re.sub(r"\s+(?:a|nha|nhe|nghen|thoi)$", "", view.text.strip(" .,!?…"))
     if standalone and not re.fullmatch(
             r"(?:(?:dau|nhuc|nhoi) )?(?:o )?(?:vung )?(?:" + _HEAD_LOCATION.pattern + r")", value):
         return None
@@ -60,6 +71,23 @@ def headache_sides(location):
     return None, None
 
 
+def abdominal_location(text, *, standalone=False):
+    view = _clean_view(text)
+    value = re.sub(r"\s+(?:a|nha|nhe|nghen|thoi)$", "", view.text.strip(" .,!?…"))
+    for pattern, label in _ABDOMINAL_REGIONS:
+        match = re.search(pattern, value)
+        if not match or _NEGATED.search(value[:match.start()]):
+            continue
+        if standalone and (not re.fullmatch(r"\s*(?:(?:dau|tuc) )?(?:o )?(?:vung )?", value[:match.start()])
+                           or value[match.end():]):
+            continue
+        offset = len(view.text) - len(view.text.lstrip(" .,!?…"))
+        span = view.span(match.start() + offset, match.end() + offset)
+        if span:
+            return label, text[slice(*span)]
+    return None
+
+
 def episode_length(text, *, answer=False):
     view = _clean_view(text)
     match = (_EXPLICIT_EPISODE.search(view.text) if not answer else
@@ -73,6 +101,14 @@ def episode_length(text, *, answer=False):
 
 def stated_frequency(text, *, standalone=False):
     view = _clean_view(text)
+    if standalone:
+        value = re.sub(r"\s+(?:a|nha|nhe|nghen|thoi)$", "", view.text.strip(" .,!?…"))
+        if _FREQUENCY_ANSWER.fullmatch(value):
+            start = len(view.text) - len(view.text.lstrip(" .,!?…"))
+            span = view.span(start, start + len(value))
+            if span:
+                evidence = text[slice(*span)]
+                return evidence, evidence
     match = _FREQUENCY.fullmatch(view.text.strip()) if standalone else _FREQUENCY.search(view.text)
     if match is None:
         return None
@@ -80,6 +116,18 @@ def stated_frequency(text, *, standalone=False):
         view = view.slice(len(view.text) - len(view.text.lstrip()))
     evidence = _surface(text, view, match)
     return evidence, evidence
+
+
+def stated_severity(text):
+    view = _clean_view(text)
+    phrase = view.text.strip(" .,!?…")
+    if match := _SEVERITY_ANSWER.fullmatch(phrase):
+        degree = match["degree"]
+        level = "high" if degree in {"du", "du doi", "nang"} else "moderate" if degree == "vua" else "low"
+        return level, text.strip(" .,!?…")
+    if re.fullmatch(r"(?:chi )?(?:hoi|nhe)(?: (?:dau|nhuc|kho chiu))?(?: thoi| mot chut)?", phrase):
+        return "low", text.strip(" .,!?…")
+    return None
 
 
 def store_slots(fact, values, turn):

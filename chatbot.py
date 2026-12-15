@@ -7,13 +7,13 @@ from pathlib import Path
 from time import monotonic
 
 from conversation import (ACTIVE_REPORTS, FACT_STATE_LABELS, age_scope, condition_terms,
-                          dialogue_phrase, record_progress, reported_condition_views, visible_fact_items)
+                          dialogue_phrase, record_progress, reported_condition_views, short_answer_state, visible_fact_items)
 from knowledge_base import medquad_reference
 from nlp import (
-    DIFFICULTY_SWALLOWING, SWALLOWING_DIFFICULTY, SWALLOWING_PAIN, UNFINISHED_RECOVERY, before_unverified_cause, extract_symptoms_with_context, factual_text, fold_text, format_temperature, measured_temperature,
+    DIFFICULTY_SWALLOWING, SWALLOWING_DIFFICULTY, SWALLOWING_PAIN, UNFINISHED_RECOVERY, before_unverified_cause, extract_symptoms_with_context, factual_text, fold_assertions, fold_text, format_temperature, measured_temperature,
     symptom_language_candidates, symptoms_to_vietnamese, visible_symptom_codes,
 )
-from symptom_slots import episode_length, headache_location, headache_sides, stated_frequency
+from symptom_slots import abdominal_location, episode_length, headache_location, headache_sides, stated_frequency, stated_severity, store_slots
 
 FIELDS={"present":"confirmed","absent":"denied","resolved":"resolved","unknown":"unknown"}
 MENTAL_CONTEXT_SIGNS = {"anxiety", "restlessness", "mood_swings", "fatigue"}
@@ -248,6 +248,103 @@ def onset_target(conv, pending):
     if not target and len(active) == 1:
         return active[0]
     return None
+
+
+_RECENT_ONSET = re.compile(r"(?:(?:toi|tui|minh|em) )?(?:moi|vua)(?: moi)?(?: (?:bi|co|thay|bat dau))? (?:day|gan day|hom nay)")
+_ANSWER_FRAME = re.compile(r"(?:(?:da|u|a|nho ra (?:roi|la)|toi nho la|tui nho la)[, ]+)*")
+_ANSWER_TAIL = re.compile(r"(?:[, ]+(?:thoi|a|nha|nhe|nghen|do|vay))?[ .!?]*")
+
+
+def recent_onset(text):
+    return bool(_RECENT_ONSET.fullmatch(dialogue_phrase(text)))
+
+
+def _pending_value(text, field, target):
+    if field in {"onset", "duration"}:
+        if field == "onset" and recent_onset(text):
+            return text.strip(" .!?…"), "onset"
+        if timing := duration_answer(text):
+            kind = duration_kind(timing[0])
+            if field == "onset" or kind == "elapsed":
+                return timing[0], kind
+    elif field == "presence":
+        status = short_answer_state(text)
+        if not status and re.fullmatch(r"(?:khong|hong)[, ]+(?:(?:tui|toi|minh|em) )?"
+                                       r"(?:khong|hong) (?:he )?(?:co|bi)(?: dau)?", dialogue_phrase(text)):
+            status = "denied"
+        if status:
+            return next(state for state, key in FIELDS.items() if key == status), None
+    else:
+        parsers = {"episode_duration": lambda value: episode_length(value, answer=True),
+                   "frequency": lambda value: stated_frequency(value, standalone=True), "severity": stated_severity,
+                   "location": {"headache": lambda value: headache_location(value, standalone=True),
+                                "abdominal_pain": lambda value: abdominal_location(value, standalone=True)}.get(target)}
+        if (parser := parsers.get(field)) and (checked := parser(text)):
+            return checked[0], None
+    return None
+
+
+def _pending_excerpt(text, excerpt, field, target):
+    if not excerpt or text.count(excerpt) != 1:
+        return None
+    start = text.index(excerpt)
+    if (_ANSWER_FRAME.fullmatch(fold_assertions(text[:start]))
+            and _ANSWER_TAIL.fullmatch(fold_assertions(text[start + len(excerpt):]))):
+        return _pending_value(excerpt, field, target)
+    return None
+
+
+def resolve_question_answer(text, context, proposal):
+    """Bind only typed answers to the question and symptom actually asked."""
+    if not context or context["status"] != "active" or not context["target"] or factual_text(text) != text:
+        return None
+    field, target = context["field"], context["target"]
+    surface = text.strip(" .!?…")
+    answer = (proposal or {}).get("answer", {})
+    indirect = None
+    if answer.get("question_id") == context["id"] and answer.get("field") == field:
+        value, evidence = answer.get("value", ""), answer.get("evidence", "")
+        if value and value in evidence and text.count(evidence) == 1:
+            from_evidence = _pending_excerpt(text, evidence, field, target)
+            from_value = _pending_excerpt(text, value, field, target)
+            if not (from_evidence and from_value and from_evidence != from_value):
+                indirect = from_evidence or from_value
+    direct = _pending_value(surface, field, target)
+    if direct and indirect and direct != indirect:
+        indirect = None
+    if result := direct or indirect:
+        return {"field": field, "target": target, "value": result[0], "time_kind": result[1],
+                "evidence": surface if direct else answer["evidence"], "source": "local" if direct else "semantic",
+                "corroborated": bool(direct and indirect)}
+    return None
+
+
+def store_question_detail(conv, answer):
+    code, field = answer["target"], answer["field"]
+    fact = conv["facts"].get(code, {})
+    if fact.get("state") != "present":
+        return False
+    key = {"onset": "duration", "duration": "elapsed_duration"}.get(field, field)
+    store_slots(fact, {key: (answer["value"], answer["evidence"])}, conv["turn_count"])
+    if field == "onset":
+        fact["time_kind"] = answer["time_kind"]
+        if code == "abdominal_pain":
+            conv["profile"]["abdominal_duration"] = answer["value"]
+    if field == "location" and code == "abdominal_pain":
+        conv["profile"]["abdominal_location"] = answer["value"]
+    return True
+
+
+def question_answer_reply(answer):
+    labels = {"onset": "mốc bắt đầu", "duration": "thời gian kéo dài", "episode_duration": "thời lượng mỗi cơn",
+              "location": "vị trí", "frequency": "tần suất", "severity": "mức độ"}
+    state = symptoms_to_vietnamese([answer["target"]])[0].lower()
+    value = answer["value"]
+    if answer["field"] == "presence":
+        return f"Mình ghi nhận câu trả lời của bạn: {FACT_STATE_LABELS[value].lower()} {state}."
+    if answer["field"] == "severity":
+        value = {"high": "nặng", "low": "nhẹ", "moderate": "vừa"}[value]
+    return f"Mình ghi nhận {labels[answer['field']]} của {state} là “{value}”."
 
 
 def onset_correction(text, conv=None):
@@ -632,6 +729,52 @@ def understand_automatic(text, conv, base=None, *, groq_consent=False, claim_clo
     return result
 
 
+def reconcile_semantic_slots(text, conv, understood, proposal):
+    """Retain only literal, locally typed details anchored to one self mention."""
+    mentions = [item for item in understood.get("mentions", ()) if item["state"] == "present" and item.get("clause_span")]
+    for slot in proposal["slots"]:
+        code, field, value, evidence = (slot[key] for key in ("code", "field", "value", "evidence"))
+        if value not in evidence or text.count(evidence) != 1:
+            continue
+        start = text.index(evidence)
+        end = start + len(evidence)
+        # The excerpt alone can omit a nearby denial of the proposed detail.
+        before = re.split(r"[,;.!?]", fold_assertions(text[:start]))[-1]
+        if re.search(r"\b(?:khong|chua|chang)(?: (?:phai|co|ro|chac))?\s*$", before) or re.search(
+                r"\b(?:khong|chua|chang)\b", fold_assertions(evidence)):
+            continue
+        targets = {item["code"] for item in mentions if item["clause_span"][0] <= start < end <= item["clause_span"][1]}
+        if targets != {code} or field not in {"onset", "episode_duration", "frequency", "location"}:
+            continue
+        if field == "onset":
+            checked = (duration_answer(value) or (None,))[0]
+            key = "duration"
+        elif field == "episode_duration":
+            checked, key = (episode_length(value, answer=True) or (None,))[0], field
+        elif field == "frequency":
+            checked, key = (stated_frequency(value, standalone=True) or (None,))[0], field
+        else:
+            location = headache_location(value, standalone=True) if code == "headache" else None
+            checked, key = (location or (None,))[0], field
+        if checked and key not in conv["facts"].get(code, {}):
+            understood.setdefault("fact_slot_values", {}).setdefault(code, {}).setdefault(key, (checked, evidence))
+
+
+def semantic_clarification(text, conv, proposal):
+    """A model-only reading earns a question, even with a verbatim excerpt."""
+    from providers import _ROUTINE_HINTS
+    if (proposal["intent"] != "medical_symptom" or proposal["subject"] != "self" or factual_text(text) != text
+            or conv.get("pending_question") or text.rstrip().endswith("?")):
+        return None
+    for fact in proposal["facts"]:
+        code, evidence = fact["code"], fact["evidence"]
+        if (fact["subject"] == "self" and fact["state"] in {"present", "unknown"} and code in _ROUTINE_HINTS
+                and code not in conv["facts"] and len(evidence.split()) >= 2 and text.count(evidence) == 1
+                and not re.search(r"\b(?:khong|chua|het|chang|gia su)\b", fold_assertions(text))):
+            return code
+    return None
+
+
 def update_profile(conv, text, understood=None):
     profile=conv.setdefault("profile",{})
     previous=dict(profile)
@@ -732,7 +875,8 @@ def update_profile(conv, text, understood=None):
         if onset_target(conv, pending) and (onset := duration_answer(text)):
             understood["onset_answer"] = onset
         duration = onset[0] if onset else None
-    elif not understood.get("mentions") or re.fullmatch(r"\s*(?:từ|tu|khoảng|khoang)\b[^.!?]+[.!]?", text, re.I):
+    elif ((not pending or pending.get("field") in {"duration", "abdominal_duration"}) and not understood.get("block_relative_slots")
+          and (not understood.get("mentions") or re.fullmatch(r"\s*(?:từ|tu|khoảng|khoang)\b[^.!?]+[.!]?", text, re.I))):
         duration = detail_duration(before_unverified_cause(text))
     else:
         duration = None
@@ -764,6 +908,10 @@ def update_profile(conv, text, understood=None):
             profile["impact"] = ("nhiều" if re.search(r"\b(?:rat|nhieu|khong (?:the )?(?:ngu|lam viec))\b", stated)
                                  else "nhẹ" if re.search(r"\bnhe\b", stated) else "có ảnh hưởng")
         profile["impact_area"]="nghỉ ngơi/giấc ngủ" if re.search(r"ngu|nghi ngoi",folded) else "sinh hoạt"
+        if not duration and not understood.get("block_relative_slots") and not mentions:
+            if impact_duration := detail_duration(before_unverified_cause(text)):
+                profile["impact_duration"] = impact_duration
+                profile.setdefault("duration", impact_duration)
         if pending.get("field") == "impact":
             conv["pending_question"] = None
     current = set(understood.get("confirmed", ()))
@@ -797,6 +945,8 @@ def update_profile(conv, text, understood=None):
             side, laterality = headache_sides(location[0])
             if side:
                 profile["headache_side"] = side
+            elif re.search(r"\b(?:noi nham|dinh chinh)\b", folded):
+                profile.pop("headache_side", None)
             if laterality:
                 profile["headache_laterality"] = laterality
             else:
@@ -818,14 +968,9 @@ def update_profile(conv, text, understood=None):
     abdominal_context="abdominal_pain" in current or pending.get("field","").startswith("abdominal_")
     if abdominal_context and "abdominal_pain" not in ended:
         abdominal_clause = scoped.get("abdominal_pain", text)
-        abdominal_text = fold_text(abdominal_clause)
-        for pattern,label in [(r"(?:duoi|ha vi).*ben phai|ben phai.*duoi","bụng dưới bên phải"),
-                              (r"tren ron|thuong vi","trên rốn"),(r"\b(?:quanh|qanh|vung) ron\b","quanh rốn"),
-                              (r"duoi ron|bung duoi","bụng dưới")]:
-            if re.search(pattern,abdominal_text):
-                profile["abdominal_location"]=label
-                slots.setdefault("abdominal_pain", {})["location"] = (label, abdominal_clause.strip(" ,.;!?"))
-                break
+        if ("abdominal_pain" in current or not understood.get("block_relative_slots")) and (location := abdominal_location(abdominal_clause)):
+            profile["abdominal_location"] = location[0]
+            slots.setdefault("abdominal_pain", {})["location"] = location
         abdominal_time = times.get("abdominal_pain")
         if not mentions and not current - {"abdominal_pain"} and pending.get("field") == "abdominal_duration":
             abdominal_time = duration
@@ -1000,6 +1145,8 @@ def next_question(conv, inference, language_suggestions=(), *, requested_assessm
         answered=bool(profile.get(field))
         if field=="duration":
             answered=answered or onsets_known
+        elif field=="headache_side":
+            answered=answered or bool(conv["facts"].get("headache", {}).get("location"))
         elif field.startswith("symptom:"):
             answered=question["symptom"] in conv["facts"]
         elif field=="associated_symptoms":
@@ -1222,10 +1369,10 @@ def symptom_details(conv):
             values.setdefault("location", profile.get("abdominal_location"))
             values.setdefault("duration", profile.get("abdominal_duration"))
         values["trend"] = {"improving": "đỡ hơn", "worse": "nặng hơn", "unchanged": "không đổi"}.get(fact.get("trend"))
-        values["severity"] = {"low": "nhẹ", "high": "rõ hoặc nặng"}.get(fact.get("severity"))
+        values["severity"] = {"low": "nhẹ", "moderate": "vừa", "high": "rõ hoặc nặng"}.get(fact.get("severity"))
         keys = (
             ("location", "Vị trí"), ("duration", "Khởi phát" if fact.get("time_kind") == "onset" else "Thời gian"),
-            ("episode_duration", "Thời lượng mỗi cơn"), ("circumstance", "Bối cảnh"),
+            ("episode_duration", "Thời lượng mỗi cơn"), ("elapsed_duration", "Thời gian kéo dài"), ("circumstance", "Bối cảnh"),
             ("frequency", "Tần suất"), ("quality", "Đặc điểm"), ("severity", "Mức độ"), ("trend", "Diễn biến"),
             ("ended_at", "Thời điểm hết"),
         )

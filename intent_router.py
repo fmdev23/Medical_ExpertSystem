@@ -2,7 +2,7 @@
 import re
 
 from chatbot import (CIRCUMSTANCE, FIELDS, IMPACT_STATEMENT, INFORMATIONAL_INTENTS, MENTAL_CONTEXT_SIGNS, detail_duration, duration_answer, episode_answer,
-                     mentioned_topics, mental_health_concern, onset_target)
+                     mentioned_topics, mental_health_concern, onset_target, recent_onset)
 from conversation import dialogue_phrase
 from medical_entities import find_entities
 from nlp import (DIFFICULTY_SWALLOWING, SWALLOWING_DIFFICULTY, extract_symptoms_with_context, factual_text, fold_assertions, is_record_instruction,
@@ -110,9 +110,9 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
             r"(?:(?:toi|tui|minh|em) )?an(?: (?:vao|vo))? (?:khong|hong) (?:con )?(?:thay )?ngon",
             phrase):
         return "unknown", "appetite_question"
-    if detail == "symptoms" and not (has_physical or changes or feeling) and re.fullmatch(
+    if not (has_physical or changes or feeling) and re.fullmatch(
             r"(?:(?:hom nay|bua nay|nay|may nay|sang nay|gio) )?(?:(?:toi|tui|minh|em) )?"
-            r"(?:(?:thay|cam thay) )?(?:(?:(?:trong )?nguoi )?(?:khong|hong|chua) (?:duoc )?khoe"
+            r"(?:(?:thay|cam thay) )?(?:(?:(?:trong )?(?:nguoi|long) )?(?:khong|hong|chua) (?:duoc )?(?:khoe|on)"
             r"(?: (?:lam|may|chut nao|nom na))?|(?:trong )?nguoi (?:ky ky|la la|khang khac))", phrase):
         return "unknown", "wellbeing_question"
     if not (codes or changes or text.rstrip().endswith("?")) and re.fullmatch(
@@ -145,6 +145,8 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
         return "clarification", "symptoms"
     if not has_physical and not changes and (feeling or re.search(r"\b(?:tu tu|tu sat|tu lam (?:hai|dau)|muon chet)\b", phrase)):
         return "emotional_support", "mental_health"
+    if codes == {"fatigue"} and re.match(r"^(?:(?:toi|tui|minh|em) )?(?:khong|hong|chua) (?:biet|ro)(?: nua)?[, ]", phrase):
+        return "unknown", "fatigue_question"
     if not has_physical and re.search(r"\bmet\b", phrase) and not re.search(r"\b(?:met moi|hut hoi|van dong|leo cau thang|di bo)\b", phrase):
         return "unknown", "fatigue_question"
     if (pending.get("field") == "temperature_c" and not has_physical and not changes and not conv.get("pending_paused")
@@ -156,8 +158,11 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
     if understood.get("head_slot_answer"):
         return "clarification", "symptoms"
     about_time = duration_answer(text)
-    if pending.get("field") in {"duration", "abdominal_duration"} and about_time and not has_physical:
-        return ("clarification", "symptoms") if onset_target(conv, pending) else ("unknown", "slot_reference")
+    if pending.get("field") in {"duration", "abdominal_duration"} and not has_physical:
+        if about_time:
+            return ("clarification", "symptoms") if onset_target(conv, pending) else ("unknown", "slot_reference")
+        if recent_onset(text) and not onset_target(conv, pending) and not conv.get("pending_paused"):
+            return "unknown", "slot_reference"
     active = conv["confirmed_symptoms"]
     if not (codes or changes or conv.get("pending_paused") or conv.get("focus") == "mental_health") and episode_answer(text):
         recent_focus = [code for code in visible_symptom_codes(active) if
@@ -167,7 +172,8 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
             return "clarification", "episode_timing"
         if active:
             return "unknown", "episode_reference"
-    if (about_time and (about_time[1] or phrase.endswith(" van con"))
+    continued_since = phrase.startswith("tu ") and phrase.endswith((" toi gio", " den gio", " toi bay gio", " toi nay"))
+    if (about_time and (pending.get("symptom") or about_time[1] or continued_since or phrase.endswith(" van con"))
             and not has_physical and not changes and len(active) == 1
             and not conv.get("pending_paused") and conv.get("focus") != "mental_health"):
         mentioned_at = conv["facts"][active[0]]["turn"]
@@ -225,6 +231,10 @@ def side_reply(conv, text, detail):
         return "Được chứ, bạn cứ hỏi tiếp nhé."
     if detail == "slot_reference":
         return "Bạn đang bổ sung thời điểm cho triệu chứng nào?"
+    if detail == "pending_mismatch":
+        return "Mình chưa gắn câu này với thông tin đang hỏi. Bạn có thể nói rõ muốn bổ sung chi tiết gì cho triệu chứng nào?"
+    if detail == "semantic_unmapped":
+        return "Mình đã ghi lại cách bạn mô tả để hỏi thêm. Cảm giác đó rõ nhất ở chỗ nào trên cơ thể?"
     phrase = dialogue_phrase(text)
     if detail == "wellbeing_question":
         return "Bạn thấy không khỏe trong người, đang không ổn về tinh thần, hay cả hai? Bạn có thể kể trước điều làm bạn khó chịu nhất."
@@ -257,6 +267,8 @@ def side_reply(conv, text, detail):
         return "Mình muốn chắc là mình hiểu ý bạn. " + SAFETY_QUESTION
     if detail == "mental_health":
         kind = emotion_kind(phrase)
+        if re.fullmatch(r"(?:(?:toi|tui|minh|em) )?(?:muon|can) tam su(?: (?:mot )?chut| thoi)?", phrase):
+            return "Mình có thể nghe bạn chia sẻ. Điều gì lúc này đang ảnh hưởng đến sức khỏe hoặc sinh hoạt của bạn?"
         if kind == "distress":
             conv["safety_question"] = conv["turn_count"]
             return "Nghe như lúc này bạn đang rất bế tắc. " + SAFETY_QUESTION

@@ -34,6 +34,11 @@ _GROQ_WORDS = set(
     "lung bong bung da nong ao bua nay nay luc lam qua khang khac nghi qua troi nuot nuoc bot "
     "chu rat dau nhuc mat ngot chua nong hieu roi lo moi hay con mot chut chi met".split()
 )
+_IDENTIFIERS = re.compile(
+    r"https?://\S+|\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b|(?<!\d)(?:\+?\d[ .-]?){9,}(?!\d)|"
+    r"\b(?:t[êe]n (?:tôi|toi|tui|mình|minh|em|l[àa])|[đd][ịi]a ch[ỉi]|c[ăa]n c[ướuo]c|"
+    r"h[ộo] chi[ếe]u|m[ãa] h[ồo] s[ơo]|s[ốo] [đd]i[ệe]n tho[ạa]i)\s*[^,;.!?\n]+|"
+    r"\b(?:gsk_|github_pat_|cfut_|sk-)[\w-]{16,}", re.I)
 LOCAL_PROMPT = (
     "Chọn mã triệu chứng mà người nói đang kể về bản thân, kể cả cách ví von. "
     "Nếu không phù hợp, hoặc chỉ hỏi, phủ định, giả định, chọn none. Chỉ trả JSON với code."
@@ -153,13 +158,14 @@ def chat_configuration():
                   "openai": bool(os.environ.get("OPENAI_API_KEY", "").strip()), "groq": groq}
     ready = requested == "lmstudio" or (allow_cloud and configured.get(requested, False))
     order = [requested] if ready else []
-    if provider not in {"auto", "lmstudio", "disabled", *_CLOUD_PROVIDERS}:
+    if provider not in {"auto", "lmstudio", "disabled", "semantic", *_CLOUD_PROVIDERS}:
         provider = "unsupported"
     return {"provider":provider,"order":order+["knowledge_base"],
             "local_model":_public_model(os.environ.get("LMSTUDIO_MODEL","google/gemma-4-e2b")),
             "gemini_model":_public_model(os.environ.get("GEMINI_MODEL","gemini-flash-latest")),
             "cloud_chat":allow_cloud,
             "groq_experiment":ready and requested=="groq",
+            "semantic_enabled":provider == "semantic" and allow_cloud and groq,
             **{name+"_configured": value for name,value in configured.items()}}
 
 
@@ -397,3 +403,63 @@ def parse_message(text,history,pending,*,known=(),groq_consent=False,claim_cloud
     reason = last.get("reason", {"cooldown": "provider_cooldown", "busy": "language_busy"}.get(
         last.get("status"), "providers_unavailable_or_invalid"))
     return {**fallback,"provider":"knowledge_base","reason":reason,"attempts":attempts}
+
+
+def semantic_turn(text, conv):
+    """One foreground Semantic NLU request with a structured, bounded context."""
+    from conversation import question_context
+    from semantic_cloud import Candidate, GROQ_MODELS, complete, contextual_body, decode_contextual_turn
+
+    def call(deadline):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None, {"status": "timeout"}
+        result = complete(model, sanitized, body, timeout=remaining, decoder=decode_contextual_turn)
+        http_status = result["http_status"]
+        if http_status in {401, 403, 429} or (http_status or 0) >= 500 or result["status"] in {"timeout", "connection_error"}:
+            _cooldown("groq", http_status, result["limits"])
+        proposal = result["proposal"]
+        details = {"status": result["status"], "http_status": http_status, "api_ms": result["latency_ms"]}
+        for name in ("api_hint", "returned_model"):
+            if name in result:
+                details[name] = result[name]
+        if proposal is not None:
+            details.update(proposed_facts=len(proposal["facts"]), proposed_slots=len(proposal["slots"]),
+                           proposed_answer=bool(proposal.get("answer")), rejected_items=proposal["rejected_items"])
+        return proposal, details
+
+    now = time.monotonic()
+    try:
+        configured = float(os.getenv("SEMANTIC_NLU_TIMEOUT", "3"))
+    except ValueError:
+        configured = 3
+    deadline = now + min(5, max(1, configured))
+    with _lock:
+        if now < _failures.get("groq", 0):
+            return None, {"status": "cooldown"}
+    sanitized = _IDENTIFIERS.sub("[ẩn]", text)
+    if not sanitized.replace("[ẩn]", "").strip(" .,!?;:"):
+        return None, {"status": "privacy_empty"}
+    known = {code: fact["state"] for code, fact in sorted(conv["facts"].items(), key=lambda row: -row[1]["turn"])
+             if code in SYMPTOM_DISPLAY}
+    pending = None
+    if (question := question_context(conv)) and question["status"] == "active" and not conv.get("safety_question"):
+        pending = {"id": question["id"], "field": question["field"], "target_symptom": question["target"]}
+    ip, op, effort = GROQ_MODELS[GROQ_FOREGROUND_MODEL]
+    model = Candidate("groq", GROQ_FOREGROUND_MODEL, ip, op, True, effort)
+    body = contextual_body(model, sanitized, known=known, pending=pending)
+    if not _parse_slots.acquire(blocking=False):
+        return None, {"status": "busy"}
+    try:
+        future = _parse_workers.submit(call, deadline)
+    except RuntimeError:
+        _parse_slots.release()
+        return None, {"status": "unavailable"}
+    future.add_done_callback(lambda _: _parse_slots.release())
+    try:
+        proposal, details = future.result(timeout=max(0, deadline - time.monotonic()))
+    except TimeoutError:
+        _cooldown("groq")
+        proposal, details = None, {"status": "timeout"}
+    return proposal, {**details, "provider": "groq", "model": model.model,
+                      "ms": round((time.monotonic() - now) * 1000)}

@@ -55,38 +55,58 @@ def _exact_keys(pairs):
     return obj
 
 
-def decode_proposal(content, text):
+def _proposal_identity(item, kind, text, states, slot_fields):
+    names = {"code", "state", "subject", "evidence"} if kind == "facts" else {"code", "field", "value", "evidence"}
+    if type(item) is not dict or set(item) != names or any(type(v) is not str or not v.strip() for v in item.values()):
+        raise ValueError("invalid_schema")
+    if item["code"] not in SYMPTOM_DISPLAY:
+        raise ValueError("unknown_symptom")
+    if len(item["evidence"]) > 180 or text.count(item["evidence"]) != 1:
+        raise ValueError("invalid_evidence")
+    if kind == "facts":
+        if item["state"] not in states or item["subject"] not in {"self", "other"}:
+            raise ValueError("invalid_fact")
+        return item["subject"], item["code"]
+    if item["field"] not in slot_fields or len(item["value"]) > 100:
+        raise ValueError("invalid_slot")
+    return item["code"], item["field"]
+
+
+def decode_proposal(content, text, *, states=STATES, slot_fields=SLOT_FIELDS, extra_fields=(), partial=False):
     if type(content) is not str or len(content) > 12000:
         raise ValueError("invalid_payload")
     result = json.loads(content, object_pairs_hook=_exact_keys)
-    if (type(result) is not dict or set(result) != {"intent", "subject", "facts", "slots"}
+    required = {"intent", "subject", "facts", "slots"}
+    if (type(result) is not dict or set(result) not in (required, required | set(extra_fields))
             or type(result["intent"]) is not str or result["intent"] not in INTENTS
             or type(result["subject"]) is not str or result["subject"] not in SUBJECTS):
         raise ValueError("invalid_schema")
-    for kind, names in (("facts", {"code", "state", "subject", "evidence"}),
-                        ("slots", {"code", "field", "value", "evidence"})):
+    rejected = 0
+    for kind in ("facts", "slots"):
         rows = result[kind]
         if type(rows) is not list or len(rows) > 12:
             raise ValueError("invalid_schema")
-        seen = set()
+        seen, conflicts = {}, set()
         for item in rows:
-            if type(item) is not dict or set(item) != names or any(type(v) is not str or not v.strip() for v in item.values()):
-                raise ValueError("invalid_schema")
-            if item["code"] not in SYMPTOM_DISPLAY:
-                raise ValueError("unknown_symptom")
-            if len(item["evidence"]) > 180 or text.count(item["evidence"]) != 1:
-                raise ValueError("invalid_evidence")
-            if kind == "facts":
-                if item["state"] not in STATES or item["subject"] not in {"self", "other"}:
-                    raise ValueError("invalid_fact")
-                identity = (item["subject"], item["code"])
-            else:
-                if item["field"] not in SLOT_FIELDS or len(item["value"]) > 100:
-                    raise ValueError("invalid_slot")
-                identity = (item["code"], item["field"])
+            try:
+                identity = _proposal_identity(item, kind, text, states, slot_fields)
+            except ValueError:
+                if not partial:
+                    raise
+                rejected += 1
+                continue
             if identity in seen:
-                raise ValueError("duplicate_proposal")
-            seen.add(identity)
+                if not partial:
+                    raise ValueError("duplicate_proposal")
+                conflicts.add(identity)
+                rejected += 1
+            else:
+                seen[identity] = item
+        if partial:
+            rejected += len(conflicts)
+            result[kind] = [item for identity, item in seen.items() if identity not in conflicts]
+    if partial:
+        result["rejected_items"] = rejected
     return result
 
 

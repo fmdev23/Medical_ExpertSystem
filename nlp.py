@@ -250,7 +250,7 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
     "muscle_pain": [
         "đau nhức toàn thân", "đau nhức khắp người",
         "đau cơ nhiều", "nhức mỏi toàn thân",
-        "đau cơ", "nhức mỏi", "đau nhức người", "đau bắp",
+        "đau cơ", "nhức cơ", "nhức mỏi", "đau nhức người", "đau bắp",
         "ê mình ê mẩy", "ê ẩm cả người", "người ê ẩm", "người tui ê ẩm",
         "muscle pain", "body ache", "myalgia",
     ],
@@ -409,6 +409,7 @@ SYMPTOM_DISPLAY: Dict[str, str] = {
     "vomiting":            "Nôn mửa",
     "diarrhea":            "Tiêu chảy",
     "abdominal_pain":      "Đau bụng",
+    "abdominal_discomfort": "Khó chịu vùng bụng",
     "bloating":            "Đầy bụng / khó tiêu",
     "acidity":             "Ợ chua / trào ngược",
     "ulcers_on_tongue":    "Loét miệng / nhiệt miệng",
@@ -706,7 +707,10 @@ _STANDING_TRIGGER = re.compile(rf"\b(?P<motion>(?:khi|luc|moi) {_STANDING_MOTION
 _HEAD_REPORT = re.compile(r"\bdau(?: (?:cua )?(?:toi|tui|minh|em))?"
                           r"(?: (?:cu|hoi|van|dang|bi|khong|chua|chang)){0,4}\s*$")
 _ABDOMINAL_DISCOMFORT = re.compile(r"\bbung(?: (?:toi|tui|minh|em))?"
-                                   r"(?: (?:cu|hoi|thay|cam thay)){0,3} (?:con cao|am ach)\b")
+                                   r"(?: (?:cu|van|hoi|thay|cam thay)){0,3} (?:con cao|am ach|kho chiu|tuc)\b|"
+                                   r"\b(?:con cao|am ach|kho chiu|tuc) (?:o |trong |vung )?bung\b")
+_MEAL_CONTEXT = re.compile(r"\b(?:sau khi an [a-z ]{1,24}|an [a-z ]{1,20} xong)\b")
+_IMPROVING = re.compile(r"\b(?:do|bot)(?: hon)?\s*$")
 _UNRESOLVED_DESCRIPTION = re.compile(r"\b(?:khong|chua|chang) (?:ro|biet|chac) "
                                      r"(?:(?:cam giac|cai|chuyen) (?:nay|do) )?la gi\b")
 _ADJACENT_RECOVERY = re.compile(
@@ -855,6 +859,7 @@ def before_unverified_cause(text):
 def _normalize_for_extraction(text: str):
     original = TextView.from_text(text)
     norm = original.sub(r"\s+", " ").sub(r"([,;.!?])", r" \1 ")
+    norm = norm.sub(r"(?i)\b(bụng) còn (?=(?:hơi |cứ )?(?:khó chịu|âm ỉ|cồn cào)\b)", r"\1 vẫn ")
     # Keep the body part and sign adjacent in ordinary possessive phrases.
     norm = norm.sub(r"\b(mũi|họng|lưng|mắt|tai|cổ) (?:tôi|tui|mình) (?:bị )?(?=chảy nước\b|đau\b|đỏ\b|rát\b)", r"\1 ")
     norm = norm.sub(r"\b(mũi|mui) (?:(?:của |cua )?(?:tôi|toi|tui|mình|minh|em) )?"
@@ -989,6 +994,9 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
         view = next(view.split(r"\b(?:co phai|co the bi|bi (?:benh|binh) gi)\b", maxsplit=1))
         clause = view.text
         candidates = []
+        if not _UNRESOLVED_DESCRIPTION.search(folded.text):
+            for match in _ABDOMINAL_DISCOMFORT.finditer(clause):
+                candidates.append((*match.span(), "abdominal_discomfort", match[0]))
         for code, key, pattern in _context_patterns():
             if key in excluded_terms:
                 continue
@@ -1009,8 +1017,9 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                     continue
                 if key == "co dau" and literal in {"có đau", "có đâu", "co dau"}:
                     continue
-                if key == "dau co" and ((literal == "đau cổ" and code == "muscle_pain")
-                                       or (literal == "đau cơ" and code == "neck_pain")):
+                if key in {"dau co", "nhuc co"} and (
+                        (literal.endswith(" cổ") and code == "muscle_pain")
+                        or (literal.endswith(" cơ") and code == "neck_pain")):
                     continue
                 if key == "cung co" and literal in {"cũng có", "cung co"}:
                     continue
@@ -1031,7 +1040,8 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
         for code, pattern in (
             ("headache", r"(?<!bat )\b(?:cai )?dau(?: (?:toi|tui|minh|em))?(?: (?:cu|van|dang|bi|lai|gio|thi|hoi|moi|bat dau)){0,3} (?:dau|nhuc|nhoi)\b"),
             ("chest_pain", r"\bnguc(?: (?:cua )?(?:toi|tui|minh|em))?(?: (?:cu|van|dang|bi|lai|gio|thi|hoi)){0,3} (?:dau|tuc|nhoi)\b"),
-            ("abdominal_pain", r"\bbung(?: (?:cu|van|dang|bi|lai|gio|thi|hoi|moi)){1,3} (?:dau|quan)\b"),
+            ("abdominal_pain", r"\bbung(?: (?:duoi|tren|(?:khu |vung )?(?:quanh|tren|duoi) ron))?"
+                               r"(?: (?:cu|van|dang|bi|lai|gio|thi|hoi|moi)){0,3} (?:dau|quan)\b"),
             ("burning_urination", r"\b(?:di )?tieu (?:vua |thi |la |thay |bi )+(?:buot|rat|dau)\b"),
             ("burning_urination", r"\b(?:buot|rat) (?:khi|luc) (?:di )?tieu\b"),
             ("blood_in_urine", r"\b(?:tieu|dai) ra (?:mot chut|mot it|chut|it|ti|nhieu) mau\b"),
@@ -1130,6 +1140,15 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                        "confidence": None, "experiencer": "other" if allow_other_subject else "self",
                        "temporal": "past" if past else "current",
                        "severity": "high" if intensity > 1 else "low" if intensity < 1 else "unspecified"}
+            if state == "present" and _IMPROVING.search(prefix) and not re.search(r"\b(?:chua|khong) (?:do|bot)\s*$", prefix):
+                mention["trend"] = "improving"
+            if state == "present" and code == "abdominal_discomfort" and span:
+                before = re.split(r"[.;!?]", text[:span[0]])[-1][-80:]
+                view_before = search_view(TextView.from_text(before))
+                if (meal := _MEAL_CONTEXT.search(view_before.text)) and (location := view_before.span(*meal.span())):
+                    mention["circumstance"] = before[slice(*location)]
+            if state == "present" and code == "nausea" and re.search(r"\blau lau(?: (?:thay|cam thay|bi))?\s*$", prefix):
+                mention["frequency"] = "lâu lâu"
             if code == "dizziness" and state == "present":
                 before = _STANDING_LEAD.search(prefix)
                 after = _STANDING_TRIGGER.search(event_suffix)

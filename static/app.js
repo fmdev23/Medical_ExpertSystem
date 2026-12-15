@@ -61,7 +61,8 @@ function updateProcessing(data){
   };
   const assistants = {lmstudio:'LM Studio đã phân tích câu nhập', groq:'Groq đã hỗ trợ làm rõ câu nhập'};
   const understood = data.understanding?.language_model === 'ready' && data.response_provider === 'knowledge_base';
-  const label = (understood && assistants[data.understanding.provider]) || labels[data.response_provider];
+  const semantic = data.semantic?.status === 'ok' && data.response_provider !== 'safety_rules';
+  const label = (semantic && 'Groq đã phân tích câu nhập') || (understood && assistants[data.understanding.provider]) || labels[data.response_provider];
   lastStatus=data.diagnosis?.action==='same_day'?'Nên đi khám trong ngày':label||'AI đang hỗ trợ';
 }
 function updateSafety(data){
@@ -162,7 +163,7 @@ async function sendMessage(){
   const text=byId('userInput').value.trim();if(!text||byId('sendBtn').disabled)return;
   const cloudConsent=byId('cloudConsent');
   const approved=cloudConsent?.checked===true;
-  if(cloudConsent)cloudConsent.checked=false;
+  if(cloudConsent&&!cloudConsent.dataset.semantic)cloudConsent.checked=false;
   const isRetry=retryTurn?.text===text;
   const turnId=isRetry?retryTurn.id:newId();
   retryTurn={text,id:turnId};

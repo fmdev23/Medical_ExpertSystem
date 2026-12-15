@@ -1,0 +1,10 @@
+{
+  "base_sha256": "14501897c884481149def781d262381e8679fea3195130acb20d13a5929d195a",
+  "review": "Rà phạm vi nghĩa trước khi sửa runtime. Lưu nhãn v1 và kết quả lần chạy đầu.",
+  "changes": {
+    "L01": {"facts": {"loss_of_appetite": null}, "reason": "Ăn uống không ngon chưa phân biệt được giảm muốn ăn với cảm nhận vị. Chưa xác nhận chán ăn."},
+    "L02": {"facts": {"cough": "unknown"}, "reason": "Ho khan được kể ở tối qua. Trạng thái hiện tại chưa xác định."},
+    "L05": {"facts": {"cough": "unknown"}, "reason": "Ho được kể ở đêm qua. Chưa có tín hiệu còn ho hoặc đã hết."},
+    "L08": {"facts": {"sneezing": "unknown"}, "reason": "Hắt hơi vài lần tối qua là lời kể quá khứ. Chưa cho biết hiện tại."}
+  }
+}
