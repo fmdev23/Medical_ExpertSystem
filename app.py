@@ -40,11 +40,11 @@ from chatbot import (FIELDS, INFORMATIONAL_INTENTS, assess_case, chat_intent, co
                      dialogue_reply, duration_answer, duration_kind, episode_answer, focus_reply, guidance, next_question,
                      onset_correction, onset_target, remember, reported_definitions, swallowing_pain_reply, symptom_details,
                      symptom_times, temperature_needed, understand_automatic, update_profile,
-                     question_answer_reply, reconcile_semantic_slots, resolve_question_answer, semantic_clarification,
+                     information_reply, joint_question_answer, question_answer_reply, reconcile_semantic_slots, resolve_question_answer, semantic_clarification,
                      store_question_detail)
 from diagnosis import local_model, model_availability
 from diagnosis_data import DDX_SOURCE, DEMO_LABELS
-from intent_router import emotion_kind, route_turn, side_reply
+from intent_router import emotion_kind, route_turn, separate_information, side_reply
 from knowledge_base import get_knowledge_status
 from medical_entities import original_annotations, report_entities
 from nlp import (DIFFICULTY_SWALLOWING, SWALLOWING_PAIN, extract_symptoms_with_context, factual_text, fold_text, format_temperature, split_subject_views,
@@ -52,6 +52,7 @@ from nlp import (DIFFICULTY_SWALLOWING, SWALLOWING_PAIN, extract_symptoms_with_c
 from safety import (assess_safety, emergency_reply, medical_review, medical_review_reply, review_action,
                     safety_check_is_current, safety_report)
 from storage import Store
+from turn_semantics import acknowledge_affect, affect_observations, record_turn_semantics, uncertain_complaints
 from symptom_slots import episode_length, headache_location, store_slots
 
 app = Flask(__name__)
@@ -245,7 +246,7 @@ def handle_error(error):
 def index():
     from providers import chat_configuration
     settings = chat_configuration()
-    return render_template("index.html", groq_experiment=settings["groq_experiment"], semantic_enabled=settings["semantic_enabled"])
+    return render_template("index.html", semantic_automatic=settings["semantic_automatic"])
 
 
 @app.post("/api/chat")
@@ -257,6 +258,7 @@ def chat():
     if type(consent) is not bool:
         return bad_request()
     g.groq_consent = consent
+    g.explicit_cloud_preference = "cloud_consent" in data
     if os.getenv("YAI_TRACE_TURNS", "").lower() in {"1", "true"}:
         g.trace_started = time.monotonic()
         g.trace_id = secrets.token_hex(8)
@@ -300,7 +302,7 @@ def active_semantic(message, conv, *, safety_first=False):
         return None, {"semantic": {"status": status}}
     if safety_first or conv.get("safety_question"):
         return None, {"semantic": {"status": "safety_first"}}
-    if not g.get("groq_consent"):
+    if not (g.get("groq_consent") or (settings["semantic_automatic"] and not g.get("explicit_cloud_preference"))):
         return None, {"semantic": {"status": "consent_required"}}
     snapshot = g.session_token
     if cached := g.get("semantic_cache"):
@@ -312,9 +314,17 @@ def active_semantic(message, conv, *, safety_first=False):
     return g.semantic_cache[1:]
 
 
-def finish_processing(conv, processing, action):
+def finish_processing(conv, processing, action, primary):
     previous = g.get("question_before")
     current = sync_question_context(conv, previous, answered=g.get("question_answered", False))
+    accepted = g.get("context_answer")
+    if not accepted and previous and g.get("question_answered"):
+        accepted = {k: previous[k] for k in ("id", "field", "target")}
+        accepted["source"] = g.get("answer_source", "local")
+    understanding = record_turn_semantics(conv, g.prior_states, g.self_report, primary=primary,
+                                          understood=g.turn_understood, affect=g.turn_affect, unmapped=g.turn_unmapped,
+                                          answer=accepted, information=bool(g.information_query or action in {"assessment", "care"}))
+    processing = {**processing, "turn_semantics": understanding}
     if not g.get("trace_id"):
         return processing
     semantic = processing.get("semantic", {})
@@ -354,6 +364,11 @@ def chat_turn(message, intent, turn_id):
     g.question_answered = False
     g.answer_source = None
     g.semantic_use = None
+    g.context_answer = None
+    g.prior_states = {code: fact["state"] for code, fact in conv["facts"].items()}
+    g.turn_understood = {}
+    g.turn_unmapped = []
+    g.information_query = None
     if g.get("trace_id"):
         g.trace_facts = copy.deepcopy(conv["facts"])
         g.trace_size = len(message)
@@ -363,6 +378,8 @@ def chat_turn(message, intent, turn_id):
     conv.pop("last_side_processing", None)
     self_view, other_reports = split_subject_views(message)
     message = self_view.text
+    g.self_report = message or original_message
+    g.turn_affect = []
     other_flags = set()
     other_review_by_sign = {}
     other_entities = []
@@ -425,12 +442,13 @@ def chat_turn(message, intent, turn_id):
         dialogue = dialogue_outcome(conv, "emergency" if conv.get("urgent") else
                                     "emergency_other" if other_flags else "medical_review" if other_review else "other_report")
         previous_processing = conv.get("last_side_processing", conv.get("processing", {}))
+        primary = "health_information" if hypothetical and not delivered["urgent"] else "medical_symptom"
         processing = finish_processing(conv, {**{key: val for key, val in previous_processing.items() if key not in {"semantic", "trace"}},
-                                              **semantic_meta}, dialogue["action"])
+                                              **semantic_meta}, dialogue["action"], primary)
         conv["last_side_processing"] = processing
         reply = remember(conv, original_message, reply)
         save_session(conv)
-        return jsonify(reply=reply, primary_intent="health_information" if hypothetical and not delivered["urgent"] else "medical_symptom",
+        return jsonify(reply=reply, primary_intent=primary,
                        urgent=delivered["urgent"], safety=delivered,
                        facts=conv["facts"], symptom_details=symptom_details(conv), turn=conv["turn_count"],
                        symptoms=symptoms_to_vietnamese(conv["confirmed_symptoms"]),
@@ -441,8 +459,12 @@ def chat_turn(message, intent, turn_id):
                        reported_conditions=reported_condition_views(conv, definitions),
                        processing=processing, followup=None, dialogue=dialogue,
                        pending_question=conv.get("pending_question"), results=conv.get("last_results", []))
+    message, g.information_query = separate_information(message)
+    g.self_report = message
     conversational_intent = chat_intent(message)
     informational = conversational_intent in INFORMATIONAL_INTENTS
+    if not informational:
+        g.turn_affect = affect_observations(message)
     baseline_case = copy.deepcopy(conv)
     prior_question = conv.get("pending_question") or {}
     move = dialogue_move(message)
@@ -456,6 +478,7 @@ def chat_turn(message, intent, turn_id):
     # agreement or denial cannot be bound to a question about an older topic.
     baseline_understood = understand_turn(message, baseline_case, excluded_terms=excluded_terms,
                                           allow_implicit=not (paused or safety_pending or other_reports))
+    g.turn_understood = baseline_understood
     bowel = {} if informational else bowel_observation(
         message, conv, baseline_understood, allow_reference=not (paused or safety_pending or other_reports))
     baseline_understood["bowel_update"] = bowel
@@ -495,7 +518,7 @@ def chat_turn(message, intent, turn_id):
         baseline_guard["urgent"] or baseline_review or conv.get("urgent") or other_flags or other_review))
     general_question = safety_text != message and not safety_text.strip(" .,!?;:")
     primary, conversational_intent = route_turn(message, conv, baseline_understood, conversational_intent, move, changes,
-                                                general_question=general_question)
+                                                general_question=general_question, affect=g.turn_affect)
     if not changes and not informational and test_result_fragment(message):
         primary, conversational_intent = "unknown", "condition_reference"
     if safety_pending and (short or move == "acknowledgement"):
@@ -525,9 +548,32 @@ def chat_turn(message, intent, turn_id):
         primary, conversational_intent = "medical_symptom", "symptoms"
     context = g.question_before
     bound = None
-    if (context and not (blocked_slot or codes or changes or age_update or informational or general_question or move
-                         or baseline_guard["urgent"] or baseline_review or conv.get("urgent") or other_flags or other_review)
-            and conversational_intent in {"clarification", "symptoms", "slot_reference"}):
+    joint = False
+    answer_scope = context and not (paused or safety_pending or changes or age_update or informational or general_question
+                                    or baseline_guard["urgent"] or baseline_review or conv.get("urgent") or other_flags or other_review)
+    eligible_answer = answer_scope and not other_reports
+    if answer_scope and other_reports and not codes and context["field"] in {"onset", "duration", "severity", "frequency", "location"}:
+        # A detached answer before a report about someone else still belongs to the active question.
+        first = message.strip(" ,.;")
+        if first and original_message.startswith(first) and original_message[len(first):len(first) + 1] in {",", ".", ";"}:
+            bound = resolve_question_answer(first, context, None)
+            if bound:
+                primary, conversational_intent = "clarification", "pending_answer"
+                g.question_bound = True
+                move = None
+    if eligible_answer and (codes or g.turn_affect or g.information_query) and conversational_intent in {"symptoms", "mental_health"}:
+        bound = joint_question_answer(message, context, proposal)
+        if bound and any(bound["target"] in baseline_understood.get(field, ()) for field in ("denied", "resolved", "unknown")):
+            bound = None
+        if bound:
+            joint = bool(codes)
+            g.question_bound = True
+            if bound["source"] == "semantic":
+                g.semantic_use = "validated_pending_answer"
+            if not joint:
+                primary, conversational_intent = "clarification", "pending_answer"
+    if (eligible_answer and not bound and not codes and (not move or context["field"] == "severity")
+            and conversational_intent in {"clarification", "symptoms", "slot_reference", "progress"}):
         bound = resolve_question_answer(message, context, proposal)
         if bound and bound["corroborated"]:
             g.semantic_use = "agrees_with_local_answer"
@@ -539,6 +585,7 @@ def chat_turn(message, intent, turn_id):
         if bound:
             primary, conversational_intent = "clarification", "pending_answer"
             g.question_bound = True
+            move = None
             if bound["source"] == "semantic":
                 g.semantic_use = "validated_pending_answer"
             if bound["field"] == "presence":
@@ -565,12 +612,14 @@ def chat_turn(message, intent, turn_id):
                     conversational_intent = "mental_health" if primary == "emotional_support" else "off_topic"
                     g.semantic_use = "intent_route"
             if (not suggestion and primary in {"unknown", "medical_symptom"} and not prior_question
-                    and proposal["subject"] == "self" and proposal["intent"] in {"medical_symptom", "unknown"}
-                    and factual_text(message) == message and not message.rstrip().endswith("?")
-                    and (excerpt := next((item for item in proposal.get("unmapped", []) if message.count(item) == 1), None))):
-                conv["unmapped_candidate"] = {"evidence": excerpt, "turn": conv["turn_count"], "state": "candidate"}
+                    and (unmapped := uncertain_complaints(message, proposal))):
+                g.turn_unmapped = unmapped
                 primary, conversational_intent = "unknown", "semantic_unmapped"
                 g.semantic_use = "unmapped_clarification"
+    if not g.turn_unmapped:
+        g.turn_unmapped = uncertain_complaints(message)
+    if g.turn_unmapped and primary == "unknown" and conversational_intent == "clarification":
+        conversational_intent = "semantic_unmapped"
     if intent == "help":
         primary, conversational_intent = "casual", "about"
     prior_flags = set(conv.get("safety_flags", ()))
@@ -588,6 +637,8 @@ def chat_turn(message, intent, turn_id):
     side_turn = primary in {"casual", "off_topic", "unknown", "emotional_support"}
     if side_turn and not (baseline_guard["urgent"] or conv.get("urgent") or other_flags or other_review):
         reply = side_reply(conv, message, conversational_intent)
+        if g.information_query and not baseline_review:
+            reply += "\n\n" + information_reply(g.information_query)
         # Một câu hỏi ngoài lề có thể khiến câu đáp ngắn mất tham chiếu.
         competing_question = message.rstrip().endswith("?") or re.search(
             r"\b(?:khong|hong)(?: vay)?[!. ]*$|\b(?:cho (?:toi|tui|minh|em) hoi|xin hoi)\b",
@@ -610,7 +661,7 @@ def chat_turn(message, intent, turn_id):
             reply += "\n\n" + medical_review_reply(baseline_review)
             side_processing["diagnosis"]["action"] = "prompt_review"
         dialogue = dialogue_outcome(conv, conversational_intent)
-        side_processing = finish_processing(conv, side_processing, dialogue["action"])
+        side_processing = finish_processing(conv, side_processing, dialogue["action"], primary)
         conv["last_side_processing"] = side_processing
         reply = remember(conv, original_message, reply)
         save_session(conv)
@@ -635,6 +686,7 @@ def chat_turn(message, intent, turn_id):
             groq_consent=allow_external and g.get("groq_consent", False),
             claim_cloud=claim_cloud_attempt if allow_external else (lambda: False),
         )
+    g.turn_understood = understood
     clinical = clinical and conversational_intent not in INFORMATIONAL_INTENTS
     conv["profile_updates"] = {}
     onset_context = None
@@ -658,6 +710,7 @@ def chat_turn(message, intent, turn_id):
                 conv["pending_question"] = None
                 g.question_answered = True
                 g.answer_source = bound["source"]
+                g.context_answer = {**bound, "id": context["id"]}
         elif prior_question and conv["pending_question"] is None and not conflicts:
             g.question_answered = True
             g.answer_source = "local"
@@ -707,7 +760,7 @@ def chat_turn(message, intent, turn_id):
             reports[code] = item
         if (conv.get("pending_question") or {}).get("condition") in changes:
             conv["pending_question"] = None
-    if conversational_intent == "information" and conv.get("pending_question"):
+    if (conversational_intent == "information" or g.information_query) and conv.get("pending_question"):
         conv["pending_paused"] = "information"
     guard = assess_safety(safety_text, conv)
     # A warning is retained for this session; a language model or later unrelated
@@ -829,9 +882,9 @@ def chat_turn(message, intent, turn_id):
         elif conversational_intent == "temperature_unavailable" and not inference.get("priority"):
             conv["pending_question"] = None
             reply = "Mình ghi nhận bạn chưa có số đo. Bạn có thể bổ sung nếu đo được hoặc báo số đo khi đi khám."
-        elif bound and g.question_answered and not inference.get("priority"):
+        elif bound and not joint and g.question_answered and not inference.get("priority"):
             reply = question_answer_reply(bound)
-            followup = next_question(conv, inference)
+            followup = next_question(conv, inference) if not g.information_query else None
             if followup:
                 activate_question(conv)
                 reply += "\n\n" + followup["text"]
@@ -870,7 +923,7 @@ def chat_turn(message, intent, turn_id):
                             == {k: v for k, v in conv["facts"][code].items() if k not in {"turn", "slot_evidence"}}
                             for code in codes))
             repeated_onset = repeated and any(m.get("duration") for m in mentions)
-            if ((conversational_intent == "symptoms" and (present or suggestions or changes) and not repeated_onset)
+            if not g.information_query and ((conversational_intent == "symptoms" and (present or suggestions or changes) and not repeated_onset)
                 or (conversational_intent == "assessment" and (changes or not inference["results"] and temperature_needed(conv)))
                 or (inference.get("needs_age") and conversational_intent in {"assessment", "care"})):
                 followup = next_question(conv, inference, suggestions,
@@ -902,8 +955,8 @@ def chat_turn(message, intent, turn_id):
                     reply += "\n\nMình ghi nhận " + " và ".join(head_note) + "."
                 else:
                     reply = "Mình ghi nhận " + " và ".join(head_note) + "."
-            if primary == "medical_symptom" and emotion_kind(fold_text(message)):
-                reply = "Mình nghe là chuyện này cũng đang làm bạn lo. " + reply
+            if joint and g.get("context_answer"):
+                reply = question_answer_reply(bound) + "\n\n" + reply
             if followup:
                 activate_question(conv)
                 reply += "\n\n" + ("Để phân biệt rõ hơn: " if followup["kind"] == "differential" else "") + followup["text"]
@@ -932,6 +985,16 @@ def chat_turn(message, intent, turn_id):
     if (temperature is not None and not (guard["urgent"] or other_flags)
             and diagnosis.get("pattern") != "high_measured_temperature"):
         reply = f"Mình ghi nhận nhiệt độ bạn báo là {format_temperature(temperature)}.\n\n" + reply
+    style_used = False
+    if not (guard["urgent"] or other_flags or review or other_review or inference.get("priority")):
+        if g.information_query:
+            reply += "\n\n" + information_reply(g.information_query)
+        affect = [item for item in g.turn_affect if item["state"] == "present" and item["temporal"] == "current"]
+        if clinical and conversational_intent != "swallowing_question" and affect:
+            style = (proposal or {}).get("style")
+            acknowledgement, style_used = acknowledge_affect(conv, affect, codes & set(present), style=style)
+            if acknowledgement:
+                reply = acknowledgement + " " + reply
     if other_flags:
         diagnosis = {"provider": "safety_rules"}
     wording={"status":"not_used","provider":"safety_rules" if guard["urgent"] or other_flags
@@ -943,6 +1006,8 @@ def chat_turn(message, intent, turn_id):
                 "response_provider":wording["provider"],"response_status":wording["status"],
                 "fallback_reason":wording.get("reason"),"attempts":wording.get("attempts",[]),"knowledge_grounded":True,
                 **semantic_meta}
+    if style_used:
+        processing["wording_plan"] = {"provider": "groq", "status": "validated_style", "style": (proposal or {})["style"]}
     summaries = [{k: r.get(k) for k in ["disease", "family", "name_vi", "confidence", "score_type", "review_status", "severity", "see_doctor", "supporting", "missing_all", "sources"]} for r in inference["results"]]
     for result in summaries:
         result["supporting_names"] = symptoms_to_vietnamese(result.get("supporting") or [])
@@ -952,7 +1017,7 @@ def chat_turn(message, intent, turn_id):
     conv["last_results"] = summaries
     conv["last_dialogue_move"] = move
     dialogue = dialogue_outcome(conv, executed_action or conversational_intent)
-    processing = finish_processing(conv, processing, dialogue["action"])
+    processing = finish_processing(conv, processing, dialogue["action"], primary)
     conv["processing"] = processing
     reply = remember(conv, original_message, reply)
     save_session(conv)
@@ -1017,7 +1082,7 @@ def case_summary():
         lines += ["", "Thông tin bệnh do bạn cung cấp"]
         lines += [report["name"] + " · " + report["label"] for report in reports]
     if candidate := conv.get("unmapped_candidate"):
-        lines += ["", "Mô tả cần làm rõ", candidate["evidence"]]
+        lines += ["", "Mô tả cần làm rõ", *(item["evidence"] for item in candidate.get("items", [candidate]))]
     if conv.get("last_results"):
         provider = conv.get("processing", {}).get("diagnosis", {}).get("provider")
         title = "Nhận định từ mô hình DDXPlus" if provider == "local_diagnosis_model" else "Kết quả đối chiếu theo luật"
@@ -1041,6 +1106,7 @@ def case_summary():
                    results=conv.get("last_results", []), followup=conv.get("pending_question"), reported_conditions=reports,
                    messages=conv.get("messages", []), profile=conv.get("profile", {}),
                    processing=conv.get("last_side_processing", conv.get("processing", {})),
+                   fact_transitions=conv.get("fact_transitions", []), affect_context=conv.get("affect_context", []),
                    dialogue=dialogue,
                    notice="Tóm tắt dữ kiện của phiên, không phải bệnh án hoặc kết luận chẩn đoán.")
 

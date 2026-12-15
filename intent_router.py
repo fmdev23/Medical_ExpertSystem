@@ -1,7 +1,7 @@
 """Offline routing of a turn. Classification never writes to the clinical record."""
 import re
 
-from chatbot import (CIRCUMSTANCE, FIELDS, IMPACT_STATEMENT, INFORMATIONAL_INTENTS, MENTAL_CONTEXT_SIGNS, detail_duration, duration_answer, episode_answer,
+from chatbot import (CIRCUMSTANCE, FIELDS, IMPACT_STATEMENT, INFORMATIONAL_INTENTS, MENTAL_CONTEXT_SIGNS, chat_intent, detail_duration, duration_answer, episode_answer,
                      mentioned_topics, mental_health_concern, onset_target, recent_onset)
 from conversation import dialogue_phrase
 from medical_entities import find_entities
@@ -28,12 +28,30 @@ def emotion_kind(phrase):
     return None
 
 
-def route_turn(text, conv, understood, detail, move, changes, *, general_question=False):
+def separate_information(text):
+    """Mask standalone knowledge questions so nearby reports keep their original spans."""
+    inquiries = [segment for segment in re.finditer(r"[^.!?;]+[.!?;]?", text)
+                 if chat_intent(segment[0].strip()) == "information"]
+    if not inquiries:
+        return text, None
+    report = list(text)
+    for segment in inquiries:
+        report[segment.start():segment.end()] = " " * len(segment[0])
+    report = "".join(report)
+    return (report, inquiries[0][0].strip()) if report.strip(" .!?;,") else (text, None)
+
+
+def route_turn(text, conv, understood, detail, move, changes, *, general_question=False, affect=()):
     phrase = dialogue_phrase(text)
     pending = conv.get("pending_question") or {}
     codes = {code for field in FIELDS.values() for code in understood.get(field, ())}
-    feeling = emotion_kind(phrase)
-    has_physical = bool(codes - MENTAL_CONTEXT_SIGNS)
+    feeling = emotion_kind(phrase) or any(item["state"] == "present" and item["temporal"] == "current" for item in affect)
+    measured = measured_temperature(factual_text(text))
+    bodily_frame = re.search(r"\b(?:co the|trong nguoi|met ra roi|met la|kiet suc)\b", phrase)
+    explicit_fatigue = any(m["code"] == "fatigue" and m.get("match_text") not in {None, "met"}
+                           for m in understood.get("mentions", ()))
+    physical_fatigue = "fatigue" in codes and (bodily_frame or (explicit_fatigue and conv.get("focus") != "mental_health"))
+    has_physical = bool(codes - MENTAL_CONTEXT_SIGNS or physical_fatigue or measured is not None)
     if not (has_physical or changes or feeling) and is_record_instruction(text):
         return "off_topic", "record_instruction"
     age = understood.get("age_update", {})
@@ -92,7 +110,7 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
             and not re.search(r"\b(?:muon hoi|hoi ve|trieu chung cua)\b", factual)):
         return "medical_symptom", "symptoms"
     hypothetical = not factual or bool(re.fullmatch(r"(?:(?:toi|tui|minh|em) )?chi hoi(?: (?:thoi|de biet))?[, ]*", factual))
-    if re.match(r"(?:neu|gia su|vi du|chang han)\b", phrase) and not measured_temperature(factual_text(text)):
+    if re.match(r"(?:neu|gia su|vi du|chang han)\b", phrase) and measured is None:
         if re.search(r"\b(?:do|nhiet do|than nhiet)\b.*\d", phrase) and not has_physical:
             return "health_information", "hypothetical_measurement"
     if detail == "information" or general_question:
@@ -189,7 +207,7 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
             and IMPACT_STATEMENT.search(phrase)):
         return "clarification", "symptoms"
     profile_report = re.search(r"\b(?:toi|tui|minh|em) (?:dang )?(?:(?:khong|chua) )?(?:mang thai|co thai|la nam|la nu)\b", phrase)
-    if changes or has_physical or measured_temperature(text) is not None or age or profile_report:
+    if changes or has_physical or age or profile_report:
         return "medical_symptom", detail if detail in {"assessment", "care"} else "symptoms"
     if detail in {"assessment", "care"}:
         return "health_information", detail

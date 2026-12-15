@@ -160,12 +160,14 @@ def chat_configuration():
     order = [requested] if ready else []
     if provider not in {"auto", "lmstudio", "disabled", "semantic", *_CLOUD_PROVIDERS}:
         provider = "unsupported"
+    semantic = provider == "semantic" and allow_cloud and groq
+    demo = os.environ.get("APP_ENV", "development").strip().lower() in {"development", "demo", "testing"}
     return {"provider":provider,"order":order+["knowledge_base"],
             "local_model":_public_model(os.environ.get("LMSTUDIO_MODEL","google/gemma-4-e2b")),
             "gemini_model":_public_model(os.environ.get("GEMINI_MODEL","gemini-flash-latest")),
             "cloud_chat":allow_cloud,
             "groq_experiment":ready and requested=="groq",
-            "semantic_enabled":provider == "semantic" and allow_cloud and groq,
+            "semantic_enabled":semantic, "semantic_automatic":semantic and demo,
             **{name+"_configured": value for name,value in configured.items()}}
 
 
@@ -419,7 +421,8 @@ def semantic_turn(text, conv):
         if http_status in {401, 403, 429} or (http_status or 0) >= 500 or result["status"] in {"timeout", "connection_error"}:
             _cooldown("groq", http_status, result["limits"])
         proposal = result["proposal"]
-        details = {"status": result["status"], "http_status": http_status, "api_ms": result["latency_ms"]}
+        details = {"status": result["status"], "http_status": http_status, "api_ms": result["latency_ms"],
+                   "usage": result["usage"]}
         for name in ("api_hint", "returned_model"):
             if name in result:
                 details[name] = result[name]

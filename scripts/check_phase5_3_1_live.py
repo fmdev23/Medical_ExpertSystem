@@ -60,6 +60,9 @@ def verify_sqlite(path, browser_rows):
         if (case["facts"], case["pending_question"], bool(case.get("urgent")), case.get("last_other_flags", [])) != (
                 last["facts"], last["pending"], bool(last["safety"]["self_flags"]), last["safety"]["other_person_flags"]):
             raise AssertionError(f"{name} không nhất quán giữa API và SQLite")
+        for field in ("affect_context", "fact_transitions"):
+            if field in last and case.get(field, []) != last[field]:
+                raise AssertionError(f"{name} không nhất quán SQLite ở {field}")
         checked.append({"scenario": name, "turn": case["turn_count"], "pending": case.get("question_context"),
                         "last_question": case.get("last_question")})
     return checked

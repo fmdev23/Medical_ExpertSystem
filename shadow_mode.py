@@ -72,12 +72,12 @@ def _proposal_identity(item, kind, text, states, slot_fields):
     return item["code"], item["field"]
 
 
-def decode_proposal(content, text, *, states=STATES, slot_fields=SLOT_FIELDS, extra_fields=(), partial=False):
+def decode_proposal(content, text, *, states=STATES, slot_fields=SLOT_FIELDS, extra_fields=(), legacy_fields=(), partial=False):
     if type(content) is not str or len(content) > 12000:
         raise ValueError("invalid_payload")
     result = json.loads(content, object_pairs_hook=_exact_keys)
     required = {"intent", "subject", "facts", "slots"}
-    if (type(result) is not dict or set(result) not in (required, required | set(extra_fields))
+    if (type(result) is not dict or set(result) not in (required, required | set(extra_fields), required | set(legacy_fields))
             or type(result["intent"]) is not str or result["intent"] not in INTENTS
             or type(result["subject"]) is not str or result["subject"] not in SUBJECTS):
         raise ValueError("invalid_schema")

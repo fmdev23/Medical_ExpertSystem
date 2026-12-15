@@ -125,7 +125,7 @@ def stated_severity(text):
         degree = match["degree"]
         level = "high" if degree in {"du", "du doi", "nang"} else "moderate" if degree == "vua" else "low"
         return level, text.strip(" .,!?…")
-    if re.fullmatch(r"(?:chi )?(?:hoi|nhe)(?: (?:dau|nhuc|kho chiu))?(?: thoi| mot chut)?", phrase):
+    if re.fullmatch(r"(?:chi |cung )?(?:hoi(?: hoi)?|nhe)(?: (?:dau|nhuc|kho chiu))?(?: thoi| mot chut)?", phrase):
         return "low", text.strip(" .,!?…")
     return None
 

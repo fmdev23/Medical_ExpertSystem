@@ -1,4 +1,4 @@
-// Chạy ba phiên cô lập để kiểm opt-in, SSE, Safety và khôi phục phiên của Phase 5.2.
+// Tái lập đường API opt-in cũ của Phase 5.2 qua ba phiên cô lập.
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -32,24 +32,22 @@ try {
       page.on('pageerror', error => errors.push(error.message));
       page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
       assert.equal((await openSession(page, base)).turn, 0);
-      const consent = page.locator('#cloudConsent');
-      assert.equal(await consent.isChecked(), false);
-      assert.ok(await consent.isVisible());
-      if (row.cloud_opt_in) await consent.check();
+      assert.equal(await page.locator('#cloudConsent').count(), 0);
       const ui = {};
       await page.route(base + '/api/chat', async route => {
-        assert.equal(route.request().postDataJSON().cloud_consent ?? false, !!row.cloud_opt_in);
+        const payload = route.request().postDataJSON();
+        assert.equal(Object.hasOwn(payload, 'cloud_consent'), false);
         if (row.check_loading) {
           await page.waitForFunction(() => document.getElementById('sendBtn').disabled &&
             document.getElementById('aiLoadingCard').classList.contains('visible'));
           ui.loading_checked = true;
         }
-        await route.continue();
+        // The browser no longer exposes the legacy API flag.
+        await route.continue({ postData: { ...payload, cloud_consent: !!row.cloud_opt_in } });
       }, { times: 1 });
       const begin = performance.now();
       const entry = await submit(page, base, row.text, 0);
       const ms = performance.now() - begin;
-      assert.equal(await consent.isChecked(), false);
       const saved = await page.evaluate(() => requestJSON('/api/case'));
       assert.deepEqual(entry.meta.facts, saved.facts);
       assert.deepEqual(entry.meta.safety, saved.safety);

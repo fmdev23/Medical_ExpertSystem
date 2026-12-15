@@ -175,7 +175,7 @@ def detail_duration(text):
             first = f"{first} {end}"
         return " ".join(part for part in (first, period, ending) if part)
     relative = re.search(
-        r"\b(?:từ (?:bữa |lúc )?(?:hôm qua|tối qua|đêm qua|sáng nay|hôm nay|sáng|trưa|chiều|tối)|"
+        r"\b(?:từ (?:bữa |lúc )?(?:hôm qua|(?:sáng|trưa|chiều|tối|đêm) qua|sáng nay|hôm nay|sáng|trưa|chiều|tối)|"
         r"hổm rày|bữa giờ|bữa nay|(?:sáng|trưa|chiều|tối) nay|tối qua|đêm qua|mấy nay|nãy giờ|từ hồi sáng(?: nay)?|"
         r"(?:sáng|trưa|chiều|tối) giờ|hồi sáng(?: nay)?|(?:mới |hồi )?nãy|một lúc trước|lâu rồi)\b", text, re.I
     )
@@ -319,6 +319,21 @@ def resolve_question_answer(text, context, proposal):
     return None
 
 
+def joint_question_answer(text, context, proposal):
+    """An initial answer clause may be followed by a separate report in the same turn."""
+    first, *rest = re.split(r"[,;.!]\s+|\s+(?=(?:mà|nhưng|còn)\s)", text.strip(), maxsplit=1, flags=re.I)
+    if not rest or not first or context["field"] in {"presence", "age", "temperature_c"}:
+        return None
+    local = resolve_question_answer(first, context, None)
+    if local:
+        return local
+    # The provider's quotation must itself be scoped to the initial answer clause.
+    candidate = (proposal or {}).get("answer", {})
+    if candidate.get("evidence") and candidate["evidence"] in first:
+        return resolve_question_answer(first, context, proposal)
+    return None
+
+
 def store_question_detail(conv, answer):
     code, field = answer["target"], answer["field"]
     fact = conv["facts"].get(code, {})
@@ -427,7 +442,8 @@ def chat_intent(text):
     recap_object = (r"(?:(?:duoc )?(?:nhung )?gi|(?:nhung |cac )?(?:dieu|du kien|thong tin|trieu chung) "
                     r"(?:ma )?(?:toi|tui|minh|em) (?:vua |da |moi )?(?:ke|noi|bao))")
     if re.search(rf"\b(?:tom (?:tat|gon|luoc)|(?:ghi nhan|ghi lai|luu lai|nhac lai) {recap_object}|"
-                 r"nay gio (?:toi|tui|minh|em) (?:da )?(?:ke|noi) (?:nhung )?gi)\b", text):
+                 r"nay gio (?:toi|tui|minh|em) (?:da )?(?:ke|noi) (?:nhung )?gi|"
+                 r"ban (?:hieu|nho|nghe) (?:toi|tui|minh|em) (?:da )?(?:ke|noi) (?:nhung )?(?:trieu chung|dau hieu) gi)\b", text):
         own_signs = re.search(r"\btrieu chung cua (?:chinh )?(?:toi|tui|minh|em)\b", text)
         if not re.search(r"\bla gi\b", text) and ("trieu chung cua" not in text or own_signs):
             return "summary"

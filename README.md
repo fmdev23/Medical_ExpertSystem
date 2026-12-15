@@ -76,12 +76,13 @@ Sidebar và bản tóm tắt dùng chi tiết đã xác nhận theo triệu ch�
 
 DeepSeek Shadow Mode chạy trong runner nghiên cứu riêng. Runner dùng fixture kỹ thuật đã khóa và chỉ gửi lượt tổng hợp đủ điều kiện. Để thử TokenRouter cần cờ `--tokenrouter`, `YAI_SHADOW_ENABLED=1` và `TOKENROUTER_API_KEY` trong môi trường của runner. Địa chỉ mặc định là `https://api.tokenrouter.com/v1` và model `deepseek/deepseek-v4.1-flash-1017-free`. Flask tiếp tục dùng cấu hình đang có. [Cách đo và giới hạn Phase 5.1](docs/PHASE5_1_IMPLEMENTATION_REPORT.md)
 
-## Thử nghiệm Groq và kiểm thử Phase 5.2
+## Thử nghiệm Groq trên demo
 
-Y-AI mặc định xử lý hội thoại cục bộ. Chế độ thử nghiệm Groq chỉ đề xuất câu hỏi làm rõ khi bộ NLP chưa chọn được một ứng viên và người dùng đồng ý cho lượt đó. Dữ kiện chỉ được lưu sau câu trả lời xác nhận. Safety luôn được kiểm tra trước.
+Y-AI mặc định xử lý hội thoại cục bộ. Trong môi trường demo với dữ liệu giả lập, backend tự gọi Groq để hiểu câu nhập khi đủ cấu hình. Safety được kiểm tra trước. Backend đối chiếu đề xuất ngôn ngữ với văn bản và ngữ cảnh, sau đó quyết định cách lưu dữ kiện và phản hồi.
 
 ```dotenv
-CHAT_PROVIDER=groq
+APP_ENV=development
+CHAT_PROVIDER=semantic
 ALLOW_CLOUD_CHAT=true
 GROQ_MODEL=openai/gpt-oss-20b
 GROQ_API_KEY=

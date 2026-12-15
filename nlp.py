@@ -145,7 +145,7 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
         "constipation", "hard stool",
     ],
     "loss_of_appetite": [
-        "không muốn ăn gì", "ăn không thấy ngon",
+        "không muốn ăn gì", "không muốn ăn uống gì", "ăn không thấy ngon",
         "không thèm ăn", "chán ăn", "ăn không ngon",
         "mất vị giác ăn", "ăn ít",
         "loss of appetite", "no appetite", "anorexia",
@@ -194,7 +194,7 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
     "fatigue": [
         "kiệt sức hoàn toàn", "người mệt lả",
         "mệt mỏi nhiều", "uể oải mệt", "yếu người",
-        "mệt mỏi", "kiệt sức", "uể oải", "mệt lả",
+        "mệt mỏi", "kiệt sức", "uể oải", "mệt lả", "mệt rã rời",
         "người mệt", "cơ thể mệt", "mệt",
         "fatigue", "tired", "weakness", "exhaustion",
     ],
@@ -519,7 +519,7 @@ ASSISTANT_ADDRESS = re.compile(
 
 def subject_text(text):
     # Keep the distinction between "ba" and "bà" when grouping reports.
-    clean = re.sub(r"\b(?:mà|bộ|còn)\b", ", ", " ".join(unicodedata.normalize("NFC", text).lower().split()))
+    clean = re.sub(r"\b(?:mà|bộ|còn|chứ)\b", ", ", " ".join(unicodedata.normalize("NFC", text).lower().split()))
     clean = ASSISTANT_ADDRESS.sub("", clean)
     clean = re.sub(r"\b(bạn|ban)\s+ch(?:ỉ|i)\s+(?=(?:tôi|toi|tui|mình|minh|em)\b)", r"\1 chi_verb ", clean)
     names = {"bà", "bả", "cô", "ổng", "ảnh"}
@@ -671,12 +671,12 @@ def _context_patterns():
     return patterns
 
 
-_QUOTED = re.compile(r'“[^”]*”|«[^»]*»|"[^"]*"|‘[^’]*’')
+_QUOTED = re.compile(r"“[^”]*”|«[^»]*»|\"[^\"]*\"|‘[^’]*’|(?<!\w)'[^'\n]+'(?!\w)")
 _QUOTE_FRAME = re.compile(
     r"\b(?:doc|dua|lay) (?:mot )?(?:vi du|dong|cau|cum tu|bai mau)|"
     r"\b(?:doc|xem|tham khao|trich tu) (?:trong |mot )?(?:huong dan|tai lieu|bai viet|bai bao|sach)\b|"
     r"\b(?:trong|tren) (?:bai viet|bai bao|tai lieu|sach|mang) (?:co|ghi|viet) (?:dong|cau|doan)\b|"
-    r"\b(?:trich|bai mau|nguoi ta viet|vi du|chang han|cum tu)\b"
+    r"\b(?:trich|bai mau|nguoi ta viet|vi du|chang han|cum tu)\b|\bcau\s*$"
 )
 _NON_FACTUAL = re.compile(
     r"\b(?:neu|gia su|vi du|chang han|gia dinh|mai lo)\b|"

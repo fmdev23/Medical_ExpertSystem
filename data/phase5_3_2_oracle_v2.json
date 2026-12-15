@@ -1,0 +1,20 @@
+{
+  "base_sha256": "5b36fc6603b09c91170c5f0ca67bfca8ed0440937039acc565833319d3aebeef",
+  "changes": {
+    "V10": {
+      "turn": 1,
+      "reason": "Dạng không dấu 'ma tui' có thể là liên từ 'mà tui' hoặc là 'má tui'. Chỉ phần đáp mức độ đứng đầu câu có chủ thể đủ rõ theo câu hỏi đang chờ.",
+      "expected": {"affect": [], "labels": ["clarification"], "reply_has": [["nhẹ"]]}
+    },
+    "V14": {
+      "turn": 1,
+      "reason": "Cách nói 'người bạn vừa nhắc' có cùng nghĩa và cùng phạm vi người thân với các cách nói đã chấm.",
+      "expected": {"reply_has": [["người được nhắc", "người đó", "người thân", "người bạn kể", "người bạn vừa nhắc"]]}
+    },
+    "V15": {
+      "turn": 1,
+      "reason": "'Tui mệt mệt' là lời kể mệt có từ giảm nhẹ trong mệnh đề về bản thân, đi cùng các dấu hiệu thể chất. Không xem lặp từ là phủ định hoặc chưa chắc.",
+      "expected": {"facts": {"fatigue": "present", "headache": "present", "nausea": "absent"}}
+    }
+  }
+}

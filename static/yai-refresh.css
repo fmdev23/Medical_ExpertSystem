@@ -103,15 +103,10 @@
 .loading-dots { display: flex; align-items: center; gap: 4px; }
 .loading-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
 
-.cloud-consent {
-  display: flex;
-  align-items: baseline;
-  gap: .45rem;
+.demo-provider {
   margin-top: .5rem;
   font-size: .78rem;
 }
-
-.cloud-consent[hidden] { display: none; }
 
 .input-bar {
   background: #fff;

@@ -7,3 +7,4 @@ data/phase5_1_*.jsonl text eol=lf
 data/phase5_2_synthetic.jsonl text eol=lf
 data/phase5_3_semantic.jsonl text eol=lf
 data/phase5_3_1_dialogues.jsonl text eol=lf
+data/phase5_3_2_dialogues.jsonl text eol=lf

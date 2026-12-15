@@ -196,10 +196,7 @@
         </button>
       </div>
       <div class="input-hint" aria-hidden="true">Enter để gửi · Shift + Enter xuống dòng</div>
-      <label class="cloud-consent"{% if not (groq_experiment or semantic_enabled) %} hidden{% endif %}>
-        <input id="cloudConsent" type="checkbox"{% if semantic_enabled %} data-semantic="yes"{% endif %}{% if not (groq_experiment or semantic_enabled) %} disabled{% endif %}>
-        {% if semantic_enabled %}Cho phép gửi tin nhắn và ngữ cảnh tối thiểu tới Groq trong cuộc trò chuyện này{% else %}Cho phép gửi cụm triệu chứng của lượt này tới Groq để hỗ trợ làm rõ{% endif %}
-      </label>
+      {% if semantic_automatic %}<p class="demo-provider">Demo dữ liệu giả lập · Groq phân tích ngôn ngữ theo cấu hình máy chủ</p>{% endif %}
     </div>
 
   </main>

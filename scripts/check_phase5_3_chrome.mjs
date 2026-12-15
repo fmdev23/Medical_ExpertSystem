@@ -30,9 +30,12 @@ try {
       page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
       assert.equal((await openSession(page, base)).turn, 0);
       if (scenario.initialScreenshot) await screenshot(page, scenario.initialScreenshot);
-      const consent = page.locator('#cloudConsent');
-      assert.equal(await consent.isVisible(), cloud);
-      if (cloud) await consent.check();
+      assert.equal(await page.locator('#cloudConsent').count(), 0);
+      assert.equal(await page.locator('.demo-provider').isVisible(), cloud);
+      await page.route(base + '/api/chat', route => {
+        assert.equal(Object.hasOwn(route.request().postDataJSON(), 'cloud_consent'), false);
+        return route.continue();
+      });
       for (const [index, row] of scenario.turns.entries()) {
         const wait = pace_ms - (performance.now() - lastRequest);
         if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
@@ -70,6 +73,13 @@ try {
           assert.equal(trace.steps.CONTEXT_RESOLUTION.field, row.answeredField);
         }
         if (row.pendingField) assert.equal(saved.followup?.field, row.pendingField);
+        if (row.affect) {
+          const observed = entry.meta.processing.turn_semantics.affect.map(item => item.kind).sort();
+          assert.deepEqual(observed, [...row.affect].sort());
+        }
+        if (row.replyIncludes) {
+          for (const phrase of row.replyIncludes) assert.ok(entry.reply.toLowerCase().includes(phrase));
+        }
         if (row.assistedOnset) {
           const decision = trace.steps.CONTEXT_RESOLUTION;
           if (decision.source === 'semantic') {
@@ -81,9 +91,10 @@ try {
           }
         }
         if (cloud && row.urgent) assert.equal(semantic?.status, 'safety_first');
-        if (cloud) assert.equal(await consent.isChecked(), true);
         records.push({ scenario: scenario.id, text: row.text, reply: entry.reply, transport: entry.transport,
-          turn: saved.turn, facts: saved.facts, pending: saved.followup, safety: saved.safety, semantic, trace, screen, ms });
+          turn: saved.turn, facts: saved.facts, pending: saved.followup, safety: saved.safety, semantic, trace, screen, ms,
+          wording: entry.meta.processing.wording_plan, affect_context: saved.affect_context,
+          fact_transitions: saved.fact_transitions });
         if (row.screenshot) await screenshot(page, row.screenshot);
       }
       await screenshot(page, scenario.id);
