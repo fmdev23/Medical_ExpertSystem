@@ -52,11 +52,21 @@ def verify_sqlite(path, browser_rows):
     final_turns = {row["scenario"]: row for row in browser_rows}
     checked = []
     for name, last in final_turns.items():
-        matches = [case for case in snapshots if case.get("turn_count") == last["turn"] and
-                   any(m["role"] == "user" and m["content"] == last["text"] for m in case.get("messages", []))]
+        # Nhiều phiên có thể cùng kết thúc bằng một câu ngắn như “22”.
+        # So khớp lịch sử còn lưu, không dùng kết quả cần kiểm tra để chọn phiên.
+        sent = [row["text"] for row in browser_rows if row["scenario"] == name]
+        matches = []
+        for case in snapshots:
+            if case.get("turn_count") != last["turn"]:
+                continue
+            saved = [m["content"] for m in case.get("messages", []) if m["role"] == "user"]
+            if saved and saved == sent[-len(saved):]:
+                matches.append(case)
         if len(matches) != 1:
             raise AssertionError(f"{name} không có đúng một trạng thái SQLite khớp phiên Chrome")
         case, = matches
+        if "profile" in last and case.get("profile", {}) != last["profile"]:
+            raise AssertionError(f"{name} không nhất quán hồ sơ giữa API và SQLite")
         if (case["facts"], case["pending_question"], bool(case.get("urgent")), case.get("last_other_flags", [])) != (
                 last["facts"], last["pending"], bool(last["safety"]["self_flags"]), last["safety"]["other_person_flags"]):
             raise AssertionError(f"{name} không nhất quán giữa API và SQLite")

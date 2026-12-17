@@ -49,6 +49,7 @@ try {
         const trace = entry.meta.processing.trace;
         records.push({ scenario: scenario.id, text: row.text, reply: entry.reply, transport: entry.transport,
           turn: saved.turn, facts: saved.facts, pending: saved.followup, safety: saved.safety, semantic, trace, screen, ms,
+          profile: saved.profile, dialogue: saved.dialogue,
           wording: entry.meta.processing.wording_plan, affect_context: saved.affect_context,
           reconciliation: entry.meta.processing.semantic_reconciliation,
           turn_semantics: entry.meta.processing.turn_semantics,
@@ -61,6 +62,14 @@ try {
           saved.resolved.map(name => 'Đã hết: ' + name));
         assert.deepEqual(screen.details.map(item => item.code), saved.symptom_details.map(item => item.code));
         assert.deepEqual(screen.results, saved.results.map(item => item.name_vi));
+        if (row.results !== undefined) assert.equal(screen.results.length, row.results);
+        if (row.profile) {
+          for (const [field, expected] of Object.entries(row.profile)) {
+            assert.equal(saved.profile[field] ?? null, expected);
+          }
+        }
+        if (row.action) assert.equal(saved.dialogue.action, row.action);
+        if (row.reload) assert.deepEqual(await openSession(page, base, true), saved);
         assert.deepEqual(screen.hidden, []);
         if (row.exactFacts) {
           assert.deepEqual(Object.fromEntries(Object.entries(saved.facts).map(([code, fact]) => [code, fact.state])), row.facts);

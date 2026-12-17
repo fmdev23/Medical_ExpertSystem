@@ -785,6 +785,13 @@ def _factual_views(folded):
             yield sentence.slice(actual.end())
 
 
+UNKNOWN_ONSET = re.compile(
+    r"\b(?:khong|chang) (?:nho|biet|ro)(?: ro)? "
+    r"(?=(?:(?:toi|tui|minh|em) )?bi (?!khong |chua |chang |co )"
+    r"[\w ]{1,44} (?:bat dau )?tu (?:(?:khi|luc|hom) nao|bao gio)\b)"
+)
+
+
 def _assertion_views(folded):
     """Retain negation across a coordinated list and skip hypothetical sentences."""
     reset = r"\s*(?:toi|tui|minh|em|dang|van|chi|co|bi)\b"
@@ -804,6 +811,10 @@ def _assertion_views(folded):
             uncertainty = ""
             history = ""
             for view in segment.split(r"\bva\b"):
+                # "Không nhớ bị … từ lúc nào" chỉ phủ định trí nhớ về mốc
+                # khởi phát. Dùng cùng phạm vi cho luật và mô hình assertion.
+                if UNKNOWN_ONSET.search(view.text):
+                    view = view.sub(UNKNOWN_ONSET, "")
                 clause = view.text
                 if distant := re.search(DISTANT_HISTORY, clause):
                     history = distant[0]
@@ -1027,6 +1038,8 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                 if (code == "loss_of_appetite" and key in {"an khong ngon", "an khong thay ngon"}
                         and re.search(r"\b(?:mon(?: an)?|do an|com|canh) (?:nay|do|kia|o day)\s*$",
                                       clause[:match.start()])):
+                    continue
+                if key == "met" and re.match(r"\s+long\b", clause[match.end():]):
                     continue
                 if key == "ho" and literal != "ho":
                     continue

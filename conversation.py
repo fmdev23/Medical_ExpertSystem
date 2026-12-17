@@ -168,40 +168,82 @@ def age_scope(profile):
     return profile.get("age_group", "unknown")
 
 
-def stated_age(text, *, bare=False, known=None):
-    """Read an exact age from an assertion or a response to the age question."""
-    report = factual_text(text)
-    phrase = dialogue_phrase(report)
-    if bare and not report.rstrip().endswith("?"):
-        match = re.fullmatch(r"(?:da[ ,]+)?(?:(?:toi|tui|minh|em|chau|con) )?(\d{1,3})(?:t| roi)?", phrase)
-        if match and int(match[1]) <= 120:
-            return int(match[1])
-    for part in re.split(r"[.,;!]|(?<=\?)|\b(?:nhung|hien tai|bay gio)\b", fold_assertions(report)):
-        part = re.sub(r"^\s*(?:a|da|ua|xin loi|rieng|ve phan)\s+", "", part)
-        match = re.match(r"\s*(?:(?:nam nay|nay|da|vua tron|tron)\s+)*(?:(?:toi|tui|minh|em|chau|con)"
-                         r"\s+(?:(?:nam nay|da|moi|vua tron|tron|duoc)\s+)*)?(\d{1,3})\s+tuoi\b", part)
-        if not match:
-            match = re.match(r"\s*(?:toi|tui|minh|em|chau|con)\s+(?:nam nay|(?:moi |vua )?tron)\s+"
-                             r"(\d{1,3})(?=\s*(?:roi\b|nha\b|nghen\b|$))", part)
-        if not match and (bare or known is not None):
-            correction = re.fullmatch(r"\s*(?:(?:toi|tui|minh|em|chau|con) )?(\d{1,3}) chu khong phai (\d{1,3})\s*", part)
-            if correction and (bare or int(correction[2]) == known) and int(correction[1]) <= 120:
-                return int(correction[1])
-        if not match:
-            continue
-        tail = part[match.end():].strip()
-        ambiguous = re.match(r"(?:\?|\b(?:ha|chua|hay|hoac|hoi do|luc do|nam ngoai|nam sau|tro len|"
-                             r"(?:co )?dung khong|(?:co )?phai khong)\b)", tail)
-        if not ambiguous and int(match[1]) <= 120:
-            return int(match[1])
+_AGE_DIGITS = {name: n for n, name in enumerate("khong mot hai ba bon nam sau bay tam chin".split())}
+_AGE_DIGITS.update(tu=4, lam=5)
+_AGE_PERSON = r"(?:toi|tui|minh|em|chau|con)"
+
+
+def _age_number(words):
+    """Đọc số trong một cụm đã xác định là câu khai tuổi."""
+    if re.fullmatch(r"\d{1,3}", words):
+        value = int(words)
+        return value if value <= 120 else None
+    tokens = words.split()
+    if "muoi" not in tokens:
+        return _AGE_DIGITS.get(words) if words not in {"tu", "lam", "khong"} else None
+    tens = tokens.index("muoi")
+    if tens > 1 or len(tokens) > tens + 2:
+        return None
+    multiple = _AGE_DIGITS.get(tokens[0], 0) if tens else 1
+    units = _AGE_DIGITS.get(tokens[-1]) if len(tokens) == tens + 2 else 0
+    if units is not None and multiple >= (2 if tens else 1):
+        return multiple * 10 + units
     return None
+
+
+def stated_age(text, *, bare=False, known=None):
+    """Chỉ đọc số rời khi đang chờ tuổi hoặc có lời đính chính rõ."""
+    report = factual_text(text)
+    values = set()
+    bare = bare and not re.search(r"[,.;!?]", re.sub(r"^da, *", "", fold_assertions(report).strip(" .!")))
+    for part in re.split(r"[;!]|(?<=\?)|(?<!\d)[.,]|[.,](?!\d)|\b(?:nhung|hien tai|bay gio)\b",
+                         fold_assertions(report)):
+        part = re.sub(r"^(?:(?:a|da|ua|xin loi|rieng|ve phan) )+", "", part.strip())
+        if not part or part.endswith("?"):
+            continue
+        part = re.sub(r"^(?:nam nay|nay) ", "", part)
+        person = re.match(_AGE_PERSON + " ", part)
+        if person:
+            part = part[person.end():]
+        correction = re.fullmatch(r"(\d{1,3})(?: tuoi)? chu khong phai (\d{1,3})(?: tuoi)?", part)
+        if correction and (person or bare or known == int(correction[2])):
+            part = correction[1] + " tuoi"
+        age_frame = re.match(r"nam nay |(?:moi |vua )?tron ", part)
+        part = re.sub(r"^(?:(?:nam nay|da|moi|vua tron|tron|duoc) )+", "", part)
+        quantity, unit, tail = part.partition(" tuoi")
+        if unit:
+            if tail and (not tail.startswith(" ") or re.match(
+                    r" (?:ha|chua|hay|hoac|hoi do|luc do|nam ngoai|nam sau|tro len|tro xuong|"
+                    r"den|thang|tuan|truoc|(?:co )?(?:dung|phai) khong)\b", tail)):
+                continue
+        elif bare or (age_frame and person):
+            quantity = re.sub(r"(?:t| roi| nha| nghen| a)$", "", quantity)
+            if not quantity.isdigit() and "muoi" not in quantity:
+                continue
+        else:
+            continue
+        if (value := _age_number(quantity)) is not None:
+            values.add(value)
+    return values.pop() if len(values) == 1 else None
 
 
 def age_statement(text, profile, *, awaiting=False, confirm_group=False, in_medical_context=False):
     """Store an exact age, an explicit group, or a choice to defer the question."""
     report = factual_text(text)
+    # Chỉ xét phần đính chính, không suy ra tuổi từ con số bị bác bỏ.
+    parts = re.split(r"\b(?:thật ra|that ra|thực ra|thuc ra|đính chính|dinh chinh|nói nhầm|noi nham)\b",
+                     report, flags=re.I)
+    correction = len(parts) > 1 and re.search(r"\b(?:tuoi|truong thanh|nguoi lon|\d{1,3})\b",
+                                               fold_assertions(parts[-1]))
+    if correction:
+        report = parts[-1].strip(" ,")
     phrase = dialogue_phrase(report)
     has_question = report.rstrip().endswith("?")
+    if (not has_question and re.search(
+            r"\b(?:khong (?:nho|chac|ro)|hinh nhu|co le|chac la)\b[^,;.!?]{0,32}\b\d{1,3} tuoi\b", phrase)):
+        return {"age_unavailable": "unsure"}
+    if re.search(r"\b\d+ tuoi (?:va|hay|hoac) \d+ tuoi\b", phrase):
+        return {"age_unavailable": "unsure"}
     if (age := stated_age(report, bare=awaiting, known=profile.get("age"))) is not None:
         return {"age": age}
     if has_question:
@@ -217,18 +259,52 @@ def age_statement(text, profile, *, awaiting=False, confirm_group=False, in_medi
                 r"\bchua (?:muon|tien) (?:noi|khai|cho biet)(?: ro)? tuoi\b", phrase))):
         return {"age_unavailable": "declined"}
     if (re.search(r"\b(?:khong nho(?: ro)?|khong biet|khong chac|chua ro) (?:chinh xac )?(?:bao nhieu )?tuoi\b", phrase)
-            or (awaiting and short == "unknown")):
+            or (awaiting and (short == "unknown" or re.fullmatch(
+                r"(?:(?:toi|tui|minh|em) )?khong (?:nho|ro|chac)(?: ro)? chinh xac", phrase)))):
         return {"age_unavailable": "unsure"}
-    person = r"(?:(?:toi|tui|minh|em|chau|con) )?"
-    prefix = r"(?:da[ ,]+)?" + person
+    groups = [_age_group(part.strip(), awaiting, revoke=age_scope(profile) != "unknown")
+              for part in re.split(r"[,;.!]|\b(?:nhung|hien tai|bay gio|va)\b", phrase)]
+    recognized = [group for group in groups if group]
+    if recognized:
+        return recognized[0] if all(g == recognized[0] for g in recognized) else {"age_unavailable": "unsure"}
+    if correction and "tuoi" in phrase and re.search(r"\b(?:khoang|tam|co|khong phai) \d+", phrase):
+        return {"age_unavailable": "unsure"}
+    return {}
+
+
+def _age_group(phrase, awaiting, *, revoke):
+    prefix = rf"(?:da )?(?:{_AGE_PERSON} )?"
+    span = re.fullmatch(prefix + r"(?:tuoi )?(?:tu )?(\d{1,3})\s*(?:den|toi|[-–])\s*(\d{1,3}) tuoi", phrase)
+    if span:
+        lower, upper = map(int, span.groups())
+        if 0 <= lower < upper <= 120 and (lower >= 18 or upper < 18):
+            return {"age_range": [lower, upper], "age_group": "adult" if lower >= 18 else "minor"}
+        if revoke and lower < 18 <= upper <= 120:
+            return {"age_unavailable": "unsure"}
+        return {}
     if re.fullmatch(prefix + r"(?:da )?(?:(?:la )?(?:nguoi lon|nguoi truong thanh)|truong thanh|"
                     r"du (?:18|muoi tam)(?: tuoi)?)(?: roi)?", phrase):
         return {"age_group": "adult"}
     if re.fullmatch(prefix + r"(?:chua (?:du )?(?:18|muoi tam)(?: tuoi)?|chua thanh nien|chua truong thanh)", phrase):
         return {"age_group": "minor"}
-    lower_bound = re.fullmatch(prefix + r"(?:da )?(?:ngoai|hon|qua) (\d{2})(?: tuoi)?(?: roi)?", phrase)
-    if lower_bound and 18 <= int(lower_bound[1]) < 100 and (awaiting or "tuoi" in phrase):
+    if re.fullmatch(prefix + r"(?:18|muoi tam) tuoi tro len", phrase):
         return {"age_group": "adult"}
+    boundary = re.fullmatch(prefix + r"(?:da )?(ngoai|hon|tren|lon hon|qua|duoi|chua den|tu) "
+                            r"(\d{1,3}|muoi tam)( tuoi)?( tro len| tro xuong)?(?: roi)?", phrase)
+    if boundary:
+        relation, amount, unit, direction = boundary.groups()
+        limit = _age_number(amount)
+        if limit is None or not (awaiting or unit or (limit == 18 and phrase.endswith(" roi"))):
+            return {}
+        if relation == "tu":
+            if direction == " tro len" and limit >= 18:
+                return {"age_group": "adult"}
+        elif not direction:
+            if relation in {"duoi", "chua den"}:
+                if 0 < limit <= 18:
+                    return {"age_group": "minor"}
+            elif 18 <= limit < 120:
+                return {"age_group": "adult"}
     return {}
 
 

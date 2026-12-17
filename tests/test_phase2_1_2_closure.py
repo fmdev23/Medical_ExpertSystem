@@ -29,7 +29,7 @@ class ClosureDialogueTests(unittest.TestCase):
         return self.client.get("/api/case").json
 
     def test_screenshot_messages_match_contract_across_all_twelve_turns(self):
-        path = Path(__file__).with_name("data") / "phase2_1_2_closure_screenshot.jsonl"
+        path = Path(__file__).resolve().parents[1] / "data" / "phase2_1_2_closure_screenshot.jsonl"
         cases, _ = load_suite(path)
         report = grade(cases, observations(cases, model="disabled"))
         self.assertEqual(report["turns"], 12)

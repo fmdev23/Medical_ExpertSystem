@@ -12,3 +12,4 @@ artifacts/
 data/raw/
 
 dist/
+.codex/work/

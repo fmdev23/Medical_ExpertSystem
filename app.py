@@ -320,6 +320,9 @@ def active_semantic(message, conv, *, safety_first=False):
 def finish_processing(conv, processing, action, primary):
     previous = g.get("question_before")
     current = sync_question_context(conv, previous, answered=g.get("question_answered", False))
+    # Lưu mục đích trên chính câu hỏi. Không giữ yêu cầu cũ khi câu đã đóng.
+    if current and action in {"assessment", "care"} and not conv.get("last_results"):
+        current["purpose"] = action
     accepted = g.get("context_answer")
     if not accepted and previous and g.get("question_answered"):
         accepted = {k: previous[k] for k in ("id", "field", "target")}
@@ -671,7 +674,7 @@ def chat_turn(message, intent, turn_id):
             r"\b(?:khong|hong)(?: vay)?[!. ]*$|\b(?:cho (?:toi|tui|minh|em) hoi|xin hoi)\b",
             fold_text(message))
         interrupts = (conversational_intent != "off_topic" or competing_question or prior_question.get("field") == "age")
-        keeps_context = (conversational_intent in {"acknowledgement", "confirm_reference", "condition_reference", "pending_mismatch"}
+        keeps_context = (conversational_intent in {"acknowledgement", "confirm_reference", "condition_reference", "pending_mismatch", "age_clarification"}
                          or (paused and conversational_intent == "clarification"))
         if conv.get("pending_question") and interrupts and not keeps_context:
             conv["pending_paused"] = conversational_intent
@@ -750,6 +753,11 @@ def chat_turn(message, intent, turn_id):
             conv["facts"][symptom].update(episode, turn=conv["turn_count"])
             if "recurrence" in episode and prior_question.get("field") in {"duration", "abdominal_duration"}:
                 conv["pending_question"] = None
+        if conversational_intent == "intermittent":
+            target = onset_target(conv, prior_question)
+            value = message.strip(" .!?")
+            store_slots(conv["facts"][target], {"frequency": (value, value)}, conv["turn_count"])
+            conv["pending_question"] = prior_question
         if conversational_intent == "onset_context":
             onset_context = re.sub(r"^m[ớo]i b[ịi] ", "", message.strip(" .!?…"), flags=re.I)
             conv["facts"][conv["confirmed_symptoms"][0]]["circumstance"] = onset_context
@@ -841,6 +849,21 @@ def chat_turn(message, intent, turn_id):
         reply = "Bạn đang nói triệu chứng nào đã hết? Bạn có thể nêu tên triệu chứng giúp mình."
     else:
         profile = conv.get("profile", {})
+        purpose = (g.question_before or {}).get("purpose")
+        continuing = (purpose in {"assessment", "care"} and clinical and not conflicts
+                      and conversational_intent in {"symptoms", "pending_answer", "age_preference", "vague",
+                                                    "temperature_unavailable", "onset_unknown"}
+                      and (g.get("question_answered") or conversational_intent in {"temperature_unavailable", "onset_unknown"}))
+        if (age_update and conv.get("last_results") and age_scope(profile) != "adult"
+                and conversational_intent in {"symptoms", "age_preference"}):
+            # Giải thích vì sao nhận định dành cho người lớn vừa bị rút.
+            conversational_intent = "assessment"
+        unavailable = conversational_intent if continuing and not g.get("question_answered") else None
+        if continuing:
+            conversational_intent = purpose
+            move = None
+            if unavailable:
+                conv["pending_question"] = None
         if present or profile.get("temperature_c") is not None:
             matched = assess_case(conv, corroborate=not conflicts)
             if matched is not None:
@@ -900,6 +923,8 @@ def chat_turn(message, intent, turn_id):
             reply = "Ừ, mình bỏ qua câu đó. Bạn có thể kể tiếp điều thấy quan trọng."
         elif conversational_intent == "age_preference" and not inference.get("priority"):
             reply = "Được, bạn có thể bỏ qua phần tuổi. Mình vẫn có thể ghi nhận dấu hiệu và trao đổi thông tin sức khỏe chung."
+        elif conversational_intent == "intermittent" and not inference.get("priority"):
+            reply = "Mình ghi nhận triệu chứng xuất hiện từng lúc. Bạn nhớ lần đầu gặp tình trạng này là khi nào?"
         elif conversational_intent == "onset_context":
             reply = prior_question["text"]
             if inference.get("priority"):
@@ -914,7 +939,7 @@ def chat_turn(message, intent, turn_id):
         elif conversational_intent == "temperature_unavailable" and not inference.get("priority"):
             conv["pending_question"] = None
             reply = "Mình ghi nhận bạn chưa có số đo. Bạn có thể bổ sung nếu đo được hoặc báo số đo khi đi khám."
-        elif bound and not joint and g.question_answered and not inference.get("priority"):
+        elif bound and not joint and not continuing and g.question_answered and not inference.get("priority"):
             reply = question_answer_reply(bound)
             followup = next_question(conv, inference) if not g.information_query else None
             if followup:
@@ -938,7 +963,7 @@ def chat_turn(message, intent, turn_id):
             reply = focus_reply(conv, inference, "clarification", message)
         elif move:
             reply = dialogue_reply(conv, inference, move, message, understood)
-        elif (primary == "clarification" and age_scope(profile) == "unknown" and not inference.get("priority")
+        elif (not continuing and primary == "clarification" and age_scope(profile) == "unknown" and not inference.get("priority")
               and prior_question.get("symptom") in codes and codes == {prior_question["symptom"]}):
             symptom = prior_question["symptom"]
             label = symptoms_to_vietnamese([symptom])[0].lower()
@@ -970,7 +995,7 @@ def chat_turn(message, intent, turn_id):
                 else:
                     labels = ", ".join(symptoms_to_vietnamese([code for code in present if code in codes]))
                     reply = f"Mình vẫn ghi nhận {labels.lower()}. Bạn có thể kể thêm nếu có thay đổi."
-            elif understood.get("onset_answer") and not inference.get("priority") and not inference["results"]:
+            elif not continuing and understood.get("onset_answer") and not inference.get("priority") and not inference["results"]:
                 reply = f"Mình ghi nhận mốc thời gian bạn kể là “{understood['onset_answer'][0]}”."
             head_slot = understood.get("fact_slot_values", {}).get("headache", {})
             if (conversational_intent == "symptoms" and head_slot.keys() & {"location", "episode_duration", "frequency"}
@@ -987,6 +1012,16 @@ def chat_turn(message, intent, turn_id):
                     reply += "\n\nMình ghi nhận " + " và ".join(head_note) + "."
                 else:
                     reply = "Mình ghi nhận " + " và ".join(head_note) + "."
+            if (conversational_intent in {"assessment", "care"} and not followup and not inference.get("priority")
+                    and (waiting := conv.get("pending_question")) and not conv.get("pending_paused")
+                    and (waiting.get("field") == "age" or inference.get("interview_question"))):
+                reply += "\n\n" + waiting["text"]
+            if continuing and age_update.get("age_unavailable"):
+                reply = "Mình bỏ qua phần tuổi nhé. " + reply
+            elif unavailable == "temperature_unavailable":
+                reply = "Mình ghi nhận bạn chưa có số đo. " + reply
+            elif unavailable == "onset_unknown":
+                reply = "Mình để trống thời điểm bắt đầu nhé. " + reply
             if joint and g.get("context_answer"):
                 reply = question_answer_reply(bound) + "\n\n" + reply
             if followup:

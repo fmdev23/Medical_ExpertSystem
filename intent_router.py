@@ -51,10 +51,24 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
     explicit_fatigue = any(m["code"] == "fatigue" and m.get("match_text") not in {None, "met"}
                            for m in understood.get("mentions", ()))
     physical_fatigue = "fatigue" in codes and (bodily_frame or (explicit_fatigue and conv.get("focus") != "mental_health"))
-    has_physical = bool(codes - MENTAL_CONTEXT_SIGNS or physical_fatigue or measured is not None)
+    sleep_report = "restlessness" in codes and re.search(
+        r"\b(?:ngu khong duoc|khong ngu duoc|kho ngu|tran troc)\b", phrase)
+    explicit_sleep = sleep_report and (detail == "assessment" or feeling or conv.get("focus") != "mental_health")
+    has_physical = bool(codes - MENTAL_CONTEXT_SIGNS or physical_fatigue or explicit_sleep or measured is not None)
     if not (has_physical or changes or feeling) and is_record_instruction(text):
         return "off_topic", "record_instruction"
     age = understood.get("age_update", {})
+    # Số viên là một chủ đề riêng. Không dùng số lượng để suy ra tuổi hay độc tính.
+    if not (codes or changes or age) and re.fullmatch(
+            r"(?:(?:toi|tui|minh|em) )?(?:(?:da|vua|moi|lo) )?(?:uong|nuot) "
+            r"(?:khoang )?\d+ vien(?: thuoc)?(?: roi)?", phrase):
+        return "unknown", "medication_quantity"
+    if (pending.get("field") == "age" and not conv.get("pending_paused") and not (age or codes or changes)
+            and (move in {"acknowledgement", "vague"} or re.fullmatch(
+                r"(?:khong phai vay|(?:(?:chac|hinh nhu) )?(?:(?:toi|tui|minh|em) )?"
+                r"(?:(?:tu|khoang|tam|chac) )?\d+(?:\s*(?:den|toi|[-–])\s*\d+)?"
+                r"(?: tuoi)?(?: roi| gi do)?)", phrase))):
+        return "unknown", "age_clarification"
     if age and not has_physical and not changes:
         if "age_unavailable" in age:
             return "clarification", "age_preference"
@@ -136,6 +150,9 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
             r"(?:(?:thay|cam thay) )?(?:(?:(?:trong )?(?:nguoi|long) )?(?:khong|hong|chua) (?:duoc )?(?:khoe|on)"
             r"(?: (?:lam|may|chut nao|nom na))?|(?:trong )?nguoi (?:ky ky|la la|khang khac))", phrase):
         return "unknown", "wellbeing_question"
+    if not (codes or changes or feeling) and re.fullmatch(
+            r"(?:(?:toi|tui|minh|em) )?trong (?:minh|nguoi) kho chiu(?: du| qua| lam)*", phrase):
+        return "unknown", "wellbeing_question"
     if not (codes or changes or text.rstrip().endswith("?")) and re.fullmatch(
             r"(?:(?:bay gio|gio|hien (?:tai|gio)|nay) )?(?:(?:toi|tui|minh|em) )?"
             r"(?:(?:da|lai|van) )?nuot (?:binh thuong|duoc(?: nuoc (?:bot|mieng))?)"
@@ -200,6 +217,9 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
         mentioned_at = conv["facts"][active[0]]["turn"]
         if conv["turn_count"] - mentioned_at <= 4 and conv.get("last_other_report", -1) <= mentioned_at:
             return "clarification", "onset_revision"
+    if (pending.get("field") in {"duration", "abdominal_duration"} and not conv.get("pending_paused")
+            and onset_target(conv, pending) and re.fullmatch(r"(?:luc|khi) co (?:luc|khi) khong", phrase)):
+        return "clarification", "intermittent"
     if (pending.get("field") in {"duration", "abdominal_duration"} and len(conv["confirmed_symptoms"]) == 1
             and not conv.get("pending_paused") and not has_physical
             and re.fullmatch(r"(?:moi bi )?" + CIRCUMSTANCE, phrase)):
@@ -246,6 +266,12 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
 
 
 def side_reply(conv, text, detail):
+    if detail == "medication_quantity":
+        # https://www.nhs.uk/conditions/poisoning/
+        return ("Nếu nghi đã uống quá liều, hãy liên hệ cấp cứu ngay, đừng chờ mình trả lời. "
+                "Chỉ biết số viên thì chưa thể đánh giá nguy cơ. Bạn đã uống gì, hàm lượng bao nhiêu và lúc nào?")
+    if detail == "age_clarification":
+        return "Bạn chỉ cần cho biết đã đủ 18 tuổi chưa, hoặc bỏ qua nếu chưa muốn chia sẻ."
     if detail == "record_instruction":
         return "Bạn có thể kể dấu hiệu đang thực sự gặp. Mình sẽ ghi theo lời bạn xác nhận."
     if detail == "ask_permission":

@@ -11,7 +11,7 @@ from conversation import (ACTIVE_REPORTS, FACT_STATE_LABELS, age_scope, conditio
 from knowledge_base import medquad_reference
 from nlp import (
     DIFFICULTY_SWALLOWING, SWALLOWING_DIFFICULTY, SWALLOWING_PAIN, UNFINISHED_RECOVERY, before_unverified_cause, extract_symptoms_with_context, factual_text, fold_assertions, fold_text, format_temperature, measured_temperature,
-    symptom_language_candidates, symptoms_to_vietnamese, visible_symptom_codes,
+    UNKNOWN_ONSET, symptom_language_candidates, symptoms_to_vietnamese, visible_symptom_codes,
 )
 from symptom_slots import abdominal_location, episode_length, headache_location, headache_sides, stated_frequency, stated_severity, store_slots
 
@@ -176,7 +176,7 @@ def detail_duration(text):
         return " ".join(part for part in (first, period, ending) if part)
     relative = re.search(
         r"\b(?:từ (?:bữa |lúc )?(?:hôm qua|(?:sáng|trưa|chiều|tối|đêm) qua|sáng nay|hôm nay|sáng|trưa|chiều|tối)|"
-        r"hổm rày|bữa giờ|bữa nay|(?:sáng|trưa|chiều|tối) nay|tối qua|đêm qua|mấy nay|nãy giờ|từ hồi sáng(?: nay)?|"
+        r"tuần trước|tuan truoc|hổm rày|bữa giờ|bữa nay|(?:sáng|trưa|chiều|tối) nay|tối qua|đêm qua|mấy nay|nãy giờ|từ hồi sáng(?: nay)?|"
         r"(?:sáng|trưa|chiều|tối) giờ|hồi sáng(?: nay)?|(?:mới |hồi )?nãy|một lúc trước|lâu rồi)\b", text, re.I
     )
     if relative:
@@ -225,7 +225,7 @@ def duration_answer(text):
         return None
     time = re.sub(r"\s*[-–]\s*", " ", dialogue_phrase(duration))
     answer = re.sub(r"\s*[-–]\s*", " ", dialogue_phrase(text))
-    if re.fullmatch(r"(?:moi (?:bi |co |bat dau )?|chac (?:khoang )?|khoang |chung |duoc |da |ke tu |tu )?" + re.escape(time)
+    if re.fullmatch(r"(?:moi (?:bi |co |bat dau )?|chac (?:khoang )?|khoang |chung |co |duoc |da |ke tu |tu )?" + re.escape(time)
                     + r"(?: roi| nay| do| toi gio| den gio| toi bay gio| toi nay| van con|"
                     r" moi (?:co|bi|bat dau(?: (?:dau|nhuc))?))?", answer):
         return duration, circumstance
@@ -460,7 +460,12 @@ def chat_intent(text):
                 rf"co (?:van de gi|(?:sao|nguy hiem|phai (?:la )?benh gi) (?:khong|hong)))|"
                 rf"(?:tinh trang|trieu chung|dau hieu) (?:cua )?{person}(?: (?:hien tai|bay gio|gio))? (?:the nao|ra sao|sao roi)|"
                 rf"(?:cac |nhung )?(?:trieu chung|dau hieu) (?:nay|do)(?: co the)? (?:la|goi y) (?:benh|binh) gi)")
-    if re.fullmatch(intro + question + suffix, text):
+    # Tách phần hỏi ở cuối lời kể, kể cả khi đi sau lời bày tỏ lo lắng.
+    request = r"(?:ua )?" + intro + question + suffix
+    worried = rf"(?:{person} )?(?:lo(?: lang| qua)? )?(?:khong|hong|chua) (?:biet|ro) "
+    if (re.fullmatch(request, text)
+            or re.search(rf"(?:^| )(?:{worried}){question}(?: nua)?{suffix}$", text)
+            and re.search(rf"\b{person} (?:dang |co the )?(?:bi|mac) (?:benh )?gi\b", text)):
         return "assessment"
     if re.fullmatch(rf"(?:ua )?{intro}(?:cai (?:nay|do)|(?:dau hieu|trieu chung) (?:nay|do)) "
                     rf"co (?:nguy hiem|sao) (?:khong|hong){suffix}", text):
@@ -471,7 +476,7 @@ def chat_intent(text):
                         r"\b(?:toi|tui|minh|em) (?:dang |van |con )?(?:bi|mac|thay)\b", text):
         return "information"
     # A retrospective question can be the last clause of a turn with new evidence.
-    if any(re.fullmatch(intro + question + suffix, dialogue_phrase(clause))
+    if any(re.fullmatch(request, dialogue_phrase(clause))
            for clause in re.split(r"\s*(?:[,;.!?]|\b(?=vay(?: la)? [^,;.?!]+$))\s*", fold_text(raw_text), maxsplit=8)[1:]
            if clause):
         return "assessment"
@@ -786,13 +791,25 @@ def update_profile(conv, text, understood=None):
     if (temperature := measured_temperature(text)) is not None:
         profile["temperature_c"] = temperature
     pending = conv.get("pending_question") or {}
+    if understood.get("confirmed") and UNKNOWN_ONSET.search(fold_assertions(text)):
+        # Người dùng vừa cho biết không nhớ mốc, tránh hỏi lại ngay.
+        if "field:duration" not in conv["asked_questions"]:
+            conv["asked_questions"].append("field:duration")
+        if pending.get("field") == "duration" and onset_target(conv, pending) in understood["confirmed"]:
+            conv["pending_question"] = None
     if temperature is not None and pending.get("field") == "temperature_c":
         conv["pending_question"] = None
     if age := understood.get("age_update"):
         if "age" in age:
             profile.pop("age_group", None)
-        elif "age_group" in age and age_scope(profile) != age["age_group"]:
-            profile.pop("age", None)
+            profile.pop("age_range", None)
+        elif "age_group" in age:
+            if age_scope(profile) != age["age_group"] or "age_range" in age:
+                profile.pop("age", None)
+                profile.pop("age_range", None)
+        if age.get("age_unavailable") == "unsure":
+            for key in ("age", "age_range", "age_group"):
+                profile.pop(key, None)
         if "age_unavailable" not in age:
             profile.pop("age_unavailable", None)
         profile.update(age)
@@ -1118,7 +1135,9 @@ def next_question(conv, inference, language_suggestions=(), *, requested_assessm
     if "headache" not in conv["confirmed_symptoms"]:
         choices = [question for question in choices if not question["field"].startswith("headache_")]
     if not choices:
-        differential = question_for_partial_match(conv, known_questions)
+        # Mẫu đã đủ dấu hiệu, chỉ còn chờ điều kiện tuổi. Tránh rẽ sang
+        # mẫu yếu hơn chỉ vì hai mẫu cùng chứa một dấu hiệu.
+        differential = None if inference.get("needs_age") else question_for_partial_match(conv, known_questions)
         if differential:
             asked.append(differential["symptom"])
             conv["pending_question"] = differential
@@ -1465,7 +1484,7 @@ def _assessment_reply(conv, inference, intent, text, *, added_signs=()):
         if profile.get("age_unavailable"):
             return recorded + "Ở lượt này mình chỉ có thể trao đổi trong phạm vi thông tin sức khỏe chung."
         if (conv.get("pending_question") or {}).get("field") == "age":
-            return recorded + "Phần đối chiếu cần biết bạn đã đủ 18 tuổi chưa. Bạn vẫn có thể kể thêm hoặc hỏi thông tin chung."
+            return recorded + "Phần đối chiếu này chỉ áp dụng cho người trưởng thành."
         return recorded + "Mình cần biết bạn thuộc nhóm tuổi nào để đối chiếu theo bệnh. Bạn vẫn có thể kể thêm hoặc hỏi thông tin chung."
     if not present:
         newly_denied = [code for code in conv["denied_symptoms"] if conv["facts"][code]["turn"] == conv["turn_count"]]

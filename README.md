@@ -2,6 +2,8 @@
 
 Chatbot tìm hiểu triệu chứng trước khi đi khám, dùng Flask, SQLite, NLP, mô hình đã huấn luyện và cơ sở tri thức.
 
+[Cấu trúc dự án, cách chạy và kiểm thử](docs/architecture/PROJECT_STRUCTURE.md)
+
 ## Hướng triển khai Đồ án 2 — phương án C
 
 Xem [báo cáo tiến độ và minh chứng ngày 04/12/2026](docs/BAO_CAO_TIEN_DO_2026-12-04.md). Báo cáo có nguồn tải, bảng 21 tổ hợp, cách đọc điểm, biên bản Chrome trên 56 bản ghi nguồn và kịch bản bảo vệ.
@@ -71,7 +73,7 @@ Sidebar và bản tóm tắt dùng chi tiết đã xác nhận theo triệu ch�
 
 ```powershell
 .\.venv\Scripts\python.exe -B -m scripts.evaluate_phase5_1 --output artifacts/phase5_1/replay-local
-.\.venv\Scripts\python.exe -B -m unittest test_phase5_1 -v
+.\.venv\Scripts\python.exe -B -m unittest tests.test_phase5_1 -v
 ```
 
 DeepSeek Shadow Mode chạy trong runner nghiên cứu riêng. Runner dùng fixture kỹ thuật đã khóa và chỉ gửi lượt tổng hợp đủ điều kiện. Để thử TokenRouter cần cờ `--tokenrouter`, `YAI_SHADOW_ENABLED=1` và `TOKENROUTER_API_KEY` trong môi trường của runner. Địa chỉ mặc định là `https://api.tokenrouter.com/v1` và model `deepseek/deepseek-v4.1-flash-1017-free`. Flask tiếp tục dùng cấu hình đang có. [Cách đo và giới hạn Phase 5.1](docs/PHASE5_1_IMPLEMENTATION_REPORT.md)
@@ -91,7 +93,7 @@ GROQ_API_KEY=
 Đặt key ở biến môi trường của Flask hoặc tệp `.env` cục bộ theo [.env.example](.env.example). GitHub và Cloudflare dùng credential riêng trong runner kiểm tra quyền. OpenRouter và TokenRouter có runner đánh giá riêng trên mẫu tổng hợp.
 
 ```powershell
-.\.venv\Scripts\python.exe -B -m unittest test_phase5_2 -v
+.\.venv\Scripts\python.exe -B -m unittest tests.test_phase5_2 -v
 .\.venv\Scripts\python.exe -B -m scripts.benchmark_phase5_2 --output artifacts/phase5_2/replay-local
 ```
 
