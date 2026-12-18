@@ -171,7 +171,7 @@ SYMPTOM_KEYWORDS_RAW: Dict[str, List[str]] = {
     # ── ĐẦU / THẦN KINH ───────────────────────────────────
     "headache": [
         "đau đầu dữ dội", "nhức đầu nhiều", "đau đầu nhiều",
-        "đau đầu", "nhức đầu", "đầu đau", "đầu nhức",
+        "đau đầu", "nhức đầu", "nhứt đầu", "đầu đau", "đầu nhức",
         "headache", "head pain", "migraine",
     ],
     "dizziness": [
@@ -787,8 +787,8 @@ def _factual_views(folded):
 
 UNKNOWN_ONSET = re.compile(
     r"\b(?:khong|chang) (?:nho|biet|ro)(?: ro)? "
-    r"(?=(?:(?:toi|tui|minh|em) )?bi (?!khong |chua |chang |co )"
-    r"[\w ]{1,44} (?:bat dau )?tu (?:(?:khi|luc|hom) nao|bao gio)\b)"
+    r"(?=(?!(?:(?:toi|tui|minh|em) )?(?:bi )?(?:khong|chua|chang|co|lieu) )"
+    r"[\w ]{1,64} tu (?:(?:khi|luc|hom|hoi) nao|bao gio)\b)"
 )
 
 
@@ -807,14 +807,13 @@ def _assertion_views(folded):
         if re.search(DISTANT_HISTORY, sentence.text):
             separator += "|" + CURRENT_SHIFT
         for segment in sentence.split(separator):
+            # Phủ định trí nhớ áp dụng cho mốc chung của cả danh sách.
+            if UNKNOWN_ONSET.search(segment.text):
+                segment = segment.sub(UNKNOWN_ONSET, "")
             inherited = ""
             uncertainty = ""
             history = ""
             for view in segment.split(r"\bva\b"):
-                # "Không nhớ bị … từ lúc nào" chỉ phủ định trí nhớ về mốc
-                # khởi phát. Dùng cùng phạm vi cho luật và mô hình assertion.
-                if UNKNOWN_ONSET.search(view.text):
-                    view = view.sub(UNKNOWN_ONSET, "")
                 clause = view.text
                 if distant := re.search(DISTANT_HISTORY, clause):
                     history = distant[0]
@@ -1140,9 +1139,12 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
             uncertainty = re.sub(r"\b(?:khong|chang|chua) (?:ro|biet)\s+(?:tai sao|vi sao|nguyen nhan|sao)\b", "", assertion_prefix)
             uncertainty = re.sub(r"\b(?:o chua|chua mieng)\b", "", uncertainty)
             question_about_sign = (re.search(r"\bco\s*$", prefix)
-                                   and re.fullmatch(r"\s+khong(?: (?:ta|vay))?\s*", suffix))
+                                   and re.fullmatch(r"\s+(?:hay )?khong(?: (?:ta|vay))?\s*", suffix))
             event_suffix = _UNVERIFIED_CAUSE.split(suffix, maxsplit=1)[0]
-            past = _past_mention(prefix, event_suffix)
+            worsening = re.match(
+                r"\s+(?:thi )?(?:hom nay |bay gio |gio )?(?:moi |dang |lai )?(?:nang|te|dau) hon\b", suffix)
+            # "Nặng hơn hôm qua" so sánh với quá khứ, không kết thúc triệu chứng.
+            past = _past_mention(prefix, "" if worsening else event_suffix)
             double_negative = re.search(r"\b(?:khong|chang) phai (?:la )?(?:khong|chang|chua)\b", uncertainty)
             if question_about_sign or double_negative or _UNCERTAIN_ASSERTION.search(uncertainty):
                 state = "unknown"
@@ -1187,6 +1189,8 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                 mention["assertion_reason"] = "tentative_current_report"
             if state == "present" and _IMPROVING.search(prefix) and not re.search(r"\b(?:chua|khong) (?:do|bot)\s*$", prefix):
                 mention["trend"] = "improving"
+            if state == "present" and worsening:
+                mention["trend"] = "worse"
             if state == "present" and code == "abdominal_discomfort" and span:
                 before = re.split(r"[.;!?]", text[:span[0]])[-1][-80:]
                 view_before = search_view(TextView.from_text(before))

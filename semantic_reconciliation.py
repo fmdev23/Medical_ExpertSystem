@@ -1,6 +1,8 @@
 """Reconcile literal semantic suggestions with the local assertion parser."""
 
 import re
+import unicodedata
+from nlp_text import SHORT_NEGATION, TextView, dialect_view, search_view
 
 from nlp import (SYMPTOM_DISPLAY, before_unverified_cause, extract_symptoms_with_context, factual_text,
                  fold_assertions, symptom_language_candidates)
@@ -43,7 +45,35 @@ def _overlaps(left, right):
     return bool(left and right and left[0] < right[1] and right[0] < left[1])
 
 
-def reconcile_symptom_proposals(text, understood, proposal, known, *, excluded_terms=()):
+def _sleep_context(evidence, scope):
+    # Không thể phân biệt “chợp mắt” với “chớp mắt” chỉ từ chuỗi tìm kiếm.
+    if "chop mat" not in fold_assertions(evidence):
+        return True
+    original = unicodedata.normalize("NFC", evidence.lower())
+    if re.search(r"\bchớp\s+mắt\b", original):
+        return False
+    return bool(re.search(r"\bchợp\s+mắt\b", original) or
+                re.search(r"\b(?:ngu|giac|nam (?:mai|hoai))\b", fold_assertions(scope)))
+
+
+def local_sleep_report(text, understood, *, excluded_terms=()):
+    """Kiểm tra cùng loại bằng chứng khi provider bỏ sót hoặc tắt."""
+    if any("restlessness" in understood.get(k, ()) for k in _QUALIFIED.values()):
+        return False
+    view = search_view(dialect_view(TextView.from_text(text))).sub(SHORT_NEGATION, "khong")
+    match = _DIRECT_REPORTS["restlessness"].search(view.text)
+    if not match or re.search(r"\b(?:neu|gia su|doc thay|trich dan|vi du|cum tu)\b", view.text):
+        return False
+    span = view.span(*match.span())
+    if not span or any(ch in text for ch in "\"'“”"):
+        return False
+    item = {"code": "restlessness", "evidence": text[slice(*span)], "subject": "self", "state": "present"}
+    added, _, _ = reconcile_symptom_proposals(text, understood, {"facts": [item]}, {},
+                                               excluded_terms=excluded_terms, method="local_rule")
+    return bool(added)
+
+
+def reconcile_symptom_proposals(text, understood, proposal, known, *, excluded_terms=(), method="semantic_reconciled"):
     """Add proven paraphrases, preserve explicit local facts, and keep weaker candidates separate."""
     local = {m["code"]: m for m in understood.get("mentions", ())}
     already = {code for field in _QUALIFIED.values() for code in understood.get(field, ())}
@@ -64,6 +94,8 @@ def reconcile_symptom_proposals(text, understood, proposal, known, *, excluded_t
             agrees = spans_bound and matched and _overlaps((start, end), matched.get("span")) and _same_state(matched, item)
             decisions.append({"code": code, "status": "corroborated" if agrees else "local_precedence",
                               "evidence": evidence})
+        elif code == "restlessness" and not _sleep_context(evidence, scope):
+            decisions.append({"code": code, "status": "ambiguous_spelling", "evidence": evidence})
         elif spans_bound and (rule := _DIRECT_REPORTS.get(code)) and rule.search(fold_assertions(evidence)):
             direct[code] = (item, (start, end), (left, right), rule)
         elif (spans_bound and code not in known and item["state"] in {"present", "unknown"}
@@ -90,7 +122,7 @@ def reconcile_symptom_proposals(text, understood, proposal, known, *, excluded_t
             other_mention = any(m["code"] != code and _overlaps(scope, m.get("span")) for m in checked["all_mentions"])
             if not other_mention and factual_text(text[slice(*scope)]) == text[slice(*scope)]:
                 mention["clause_span"] = scope
-            mention.update(method="semantic_reconciled", source_evidence=item["evidence"], validation="grounded")
+            mention.update(method=method, source_evidence=item["evidence"], validation="grounded")
             understood.setdefault(_QUALIFIED[mention["state"]], []).append(code)
             if mention["state"] == "present":
                 understood["intensities"][code] = mention["intensity"]

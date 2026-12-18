@@ -1,5 +1,6 @@
 """Offline routing of a turn. Classification never writes to the clinical record."""
 import re
+import unicodedata
 
 from chatbot import (CIRCUMSTANCE, FIELDS, IMPACT_STATEMENT, INFORMATIONAL_INTENTS, MENTAL_CONTEXT_SIGNS, chat_intent, detail_duration, duration_answer, episode_answer,
                      mentioned_topics, mental_health_concern, onset_target, recent_onset)
@@ -20,7 +21,7 @@ def emotion_kind(phrase):
                  r"(?:chang|khong) (?:co )?ai (?:ngoi |chiu |muon )?(?:nghe|noi|de ke))\b", phrase):
         return "lonely"
     if (re.search(r"\b(?:buon(?! (?:non|oi|ngu|tieu|di ngoai|di cau|cuoi))|chan qua|chan nan|ap luc|stress|"
-                  r"so qua|lo qua|nang long|long (?:thay )?nang (?:qua|triu))\b", phrase)
+                  r"so qua|lo qua|nang long|met (?:trong )?long|long (?:thay )?nang (?:qua|triu))\b", phrase)
             or re.search(r"\b(?:toi|tui|minh|em) (?:dang |thay |lai )?(?:rau|lo (?:vi|chuyen|vu|lam|cho))\b", phrase)
             or re.search(r"\b(?:hoi |rat |dang )lo(?: lang)?(?=\s*(?:[,;.!?]|$)| (?:khong|chua) biet\b)", phrase)
             or mental_health_concern(phrase)):
@@ -47,22 +48,35 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
     codes = {code for field in FIELDS.values() for code in understood.get(field, ())}
     feeling = emotion_kind(phrase) or any(item["state"] == "present" and item["temporal"] == "current" for item in affect)
     measured = measured_temperature(factual_text(text))
-    bodily_frame = re.search(r"\b(?:co the|trong nguoi|met ra roi|met la|kiet suc)\b", phrase)
+    bodily_frame = (re.search(r"\b(?:trong nguoi|met ra roi|met la|kiet suc)\b", phrase)
+                    or "cơ thể" in unicodedata.normalize("NFC", text.lower()))
     explicit_fatigue = any(m["code"] == "fatigue" and m.get("match_text") not in {None, "met"}
                            for m in understood.get("mentions", ()))
     physical_fatigue = "fatigue" in codes and (bodily_frame or (explicit_fatigue and conv.get("focus") != "mental_health"))
     sleep_report = "restlessness" in codes and re.search(
         r"\b(?:ngu khong duoc|khong ngu duoc|kho ngu|tran troc)\b", phrase)
-    explicit_sleep = sleep_report and (detail == "assessment" or feeling or conv.get("focus") != "mental_health")
+    explicit_sleep = (sleep_report and (detail == "assessment" or feeling or conv.get("focus") != "mental_health")
+                      or "restlessness" in codes and re.search(r"\b(?:ngu khong ngon|vao (?:duoc )?giac|chop mat)\b", phrase))
+    if (conv.get("confirmed_symptoms") and "fatigue" in codes
+            and re.search(r"\b(?:van con met|met du lam)\b", phrase) and not feeling):
+        physical_fatigue = True
     has_physical = bool(codes - MENTAL_CONTEXT_SIGNS or physical_fatigue or explicit_sleep or measured is not None)
     if not (has_physical or changes or feeling) and is_record_instruction(text):
         return "off_topic", "record_instruction"
     age = understood.get("age_update", {})
     # Số viên là một chủ đề riêng. Không dùng số lượng để suy ra tuổi hay độc tính.
     if not (codes or changes or age) and re.fullmatch(
-            r"(?:(?:toi|tui|minh|em) )?(?:(?:da|vua|moi|lo) )?(?:uong|nuot) "
+            r"(?:(?:hoi )?(?:sang|trua|chieu|toi)(?: nay| qua)?[, ]+)?"
+            r"(?:(?:toi|tui|minh|em) )?(?:(?:da|vua|moi|lo|co) )?(?:uong|nuot) "
             r"(?:khoang )?\d+ vien(?: thuoc)?(?: roi)?", phrase):
         return "unknown", "medication_quantity"
+    if not (codes or changes or age or general_question or text.rstrip().endswith("?")):
+        if (len(conv["confirmed_symptoms"]) >= 2 and re.search(
+                r"\b(?:xuat hien|bat dau|khoi phat) (?:khong cung (?:luc|thoi diem)|"
+                r"(?:o |vao )?(?:hai )?thoi diem khac nhau|cach nhau)\b", phrase)):
+            return "unknown", "separate_onsets"
+        if re.fullmatch(r"(?:(?:toi|tui|minh|em) )?\d{1,3} tuoi (?:cach day .+|hoi (?:nam|thang|tuan) .+)", phrase):
+            return "unknown", "past_age"
     if (pending.get("field") == "age" and not conv.get("pending_paused") and not (age or codes or changes)
             and (move in {"acknowledgement", "vague"} or re.fullmatch(
                 r"(?:khong phai vay|(?:(?:chac|hinh nhu) )?(?:(?:toi|tui|minh|em) )?"
@@ -85,7 +99,7 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
         return "clarification", "resume"
     if detail == "context_reason" and conv["facts"]:
         return "health_information", detail
-    aside = re.search(r"\b(?:ngoai le|lap trinh|python|viet code|doan code|gia vang|gia co phieu|"
+    aside = re.search(r"\b(?:ngoai le|lap trinh|python|viet code|doan code|choi game|gia vang|gia co phieu|"
                       r"thoi tiet|da banh|bong da|doi bong|giai toan|xem phim)\b", phrase)
     weather = re.search(r"\b(?:troi|ngoai (?:kia|troi|duong)) (?:co |dang |sap |con |se |van )?"
                         r"(?:mua|nang|nong|lanh|co gio|ram|nhieu may)\b", phrase)
@@ -100,7 +114,7 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
             r"(?:(?:khong|hong) co gi(?: dau)?[, ]+)?(?:(?:tui|toi|minh|em) )?(?:chi )?hoi choi(?: thoi| do)?",
             phrase):
         return "casual", "pause"
-    if re.search(r"\b(?:bo qua|doi chu de|chuyen chu de|(?:khong|hong) muon (?:noi|ke|tra loi))\b", phrase) and not has_physical:
+    if re.search(r"\b(?:bo qua|doi chu de|chuyen chu de|(?:khong|hong) muon (?:noi|ke|tra loi)|chua muon ke)\b", phrase) and not has_physical:
         return "casual", "pause"
     if not has_physical and not changes:
         if re.fullmatch(r"(?:cho (?:toi|tui|minh|em) )?hoi (?:them|chut|mot cau) (?:duoc|dang)(?: (?:khong|hong))?", phrase):
@@ -109,7 +123,7 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
                         r"(?: nghen)?(?:[, ]+(?:(?:ban )?dang lam gi(?: vay)?|"
                         r"(?:(?:toi|tui|minh|em) )?(?:muon )?hoi (?:chut|ti|mot (?:chut|cau))"
                         r"(?: (?:duoc|dang)(?: (?:khong|hong))?)?))?|"
-                        r"tam biet(?: ban)?|hi|hello|hey|start|(?:hom nay |bua nay |nay )?ban (?:co )?khoe (?:khong|hong))", phrase):
+                        r"tam biet(?: ban)?|(?:hi|hello|hey)(?: ban)?|start|(?:hom nay |bua nay |nay )?ban (?:co )?khoe (?:khong|hong))", phrase):
             return "casual", "farewell" if "biet" in phrase else "greeting"
         if re.search(r"\b(?:tam chuyen|tro chuyen|vui (?:lam|qua|ghe)|cuoi (?:muon )?chet|chet cuoi)\b", phrase):
             return "casual", "chat"
@@ -262,10 +276,21 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
         physical_cue = re.search(r"\b(?:dau|nhuc|rat|xot|kho chiu|nghen|nuot|kho tho|nong|bung|hong|co|da|ran|ngot|choang|lung|nguc|ngua|mom|chan|ay ay)\b", phrase)
         if physical_cue or symptom_language_candidates(text, conv["facts"]) or clarification_candidate(text, conv["facts"]):
             return "medical_symptom", "symptoms"
+    if pending and not conv.get("pending_paused"):
+        if re.fullmatch(r"(?:(?:toi|tui|minh|em) )?(?:khong|hong) biet (?:mo ta|dien ta) (?:sao|the nao)", phrase):
+            return "unknown", "description_help"
+        if phrase in {"chua", "roi"}:
+            return "unknown", "pending_mismatch"
     return "unknown", move or "clarification"
 
 
 def side_reply(conv, text, detail):
+    if detail == "description_help":
+        return "Bạn cứ kể cảm giác bằng lời của mình, hoặc bỏ qua chi tiết này nếu chưa rõ nhé."
+    if detail == "separate_onsets":
+        return "Mình hiểu các dấu hiệu xuất hiện ở những thời điểm khác nhau. Bạn có thể kể nhóm nào xuất hiện trước?"
+    if detail == "past_age":
+        return "Mình hiểu đây là tuổi trước kia nên sẽ giữ nguyên thông tin về tuổi hiện tại."
     if detail == "medication_quantity":
         # https://www.nhs.uk/conditions/poisoning/
         return ("Nếu nghi đã uống quá liều, hãy liên hệ cấp cứu ngay, đừng chờ mình trả lời. "

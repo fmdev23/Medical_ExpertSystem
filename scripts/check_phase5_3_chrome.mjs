@@ -27,6 +27,13 @@ try {
       await context.route('**/*', route => route.request().url().startsWith(base + '/') ? route.continue() : route.abort());
       const page = await context.newPage();
       page.on('pageerror', error => errors.push(error.message));
+      page.on('response', response => {
+        if (response.status() >= 400) errors.push([new URL(response.url()).pathname, response.status()]);
+      });
+      let received;
+      page.on('requestfinished', request => {
+        if (request.url() === base + '/api/chat') received = performance.now();
+      });
       page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
       assert.equal((await openSession(page, base)).turn, 0);
       if (scenario.initialScreenshot) await screenshot(page, scenario.initialScreenshot);
@@ -41,15 +48,17 @@ try {
         if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
         const before = performance.now();
         lastRequest = before;
+        received = undefined;
         const entry = await submit(page, base, row.text, index);
         const ms = performance.now() - before;
+        const displayMs = received === undefined ? null : Math.max(0, before + ms - received);
         const saved = await page.evaluate(() => requestJSON('/api/case'));
         const screen = await view(page);
         const semantic = entry.meta.processing.semantic;
         const trace = entry.meta.processing.trace;
         records.push({ scenario: scenario.id, text: row.text, reply: entry.reply, transport: entry.transport,
           turn: saved.turn, facts: saved.facts, pending: saved.followup, safety: saved.safety, semantic, trace, screen, ms,
-          profile: saved.profile, dialogue: saved.dialogue,
+          profile: saved.profile, dialogue: saved.dialogue, displayMs, urgent: saved.urgent,
           wording: entry.meta.processing.wording_plan, affect_context: saved.affect_context,
           reconciliation: entry.meta.processing.semantic_reconciliation,
           turn_semantics: entry.meta.processing.turn_semantics,

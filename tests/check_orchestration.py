@@ -73,7 +73,7 @@ def restart(folder, env):
     write_record(folder / "result.json", {"before": before, "restored": restored, "reset_isolated": True})
 
 
-def verify(folder, cloud):
+def verify(folder, cloud, *, scenarios_for_run=scenarios, pace_ms=None):
     folder.mkdir(parents=True, exist_ok=False)
     key = credentials(False, ("GROQ_API_KEY",))["GROQ_API_KEY"] if cloud else ""
     if cloud and not key:
@@ -84,7 +84,9 @@ def verify(folder, cloud):
                YAI_TRACE_TURNS="1", DIAGNOSIS_MODEL="auto")
     suite = folder / "suite.json"
     report = folder / "browser.json"
-    write_record(suite, {"cloud": cloud, "pace_ms": 17000 if cloud else 0, "cases": list(scenarios(cloud))})
+    if pace_ms is None:
+        pace_ms = 17000 if cloud else 0
+    write_record(suite, {"cloud": cloud, "pace_ms": pace_ms, "cases": list(scenarios_for_run(cloud))})
     with live_app(folder, env) as (base, status):
         run(["node", "scripts/check_phase5_3_chrome.mjs", base, report, suite], driver, folder / "chrome.log")
     evidence = json.loads(report.read_text("utf8"))
@@ -97,6 +99,7 @@ def verify(folder, cloud):
               "latency": timing([row["ms"] for row in rows]),
               "calls": [row["semantic"] for row in rows if row.get("semantic")]}
     write_record(folder / "result.json", result)
+    return rows
 
 
 if __name__ == "__main__":

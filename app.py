@@ -38,7 +38,7 @@ from conversation import (
 )
 from chatbot import (FIELDS, INFORMATIONAL_INTENTS, assess_case, chat_intent, compose_reply, contextual_assessment,
                      dialogue_reply, duration_answer, duration_kind, episode_answer, focus_reply, guidance, next_question,
-                     onset_correction, onset_target, remember, reported_definitions, swallowing_pain_reply, symptom_details,
+                     onset_correction, onset_target, remember, reported_definitions, shared_onset, swallowing_pain_reply, symptom_details,
                      symptom_times, temperature_needed, understand_automatic, update_profile,
                      information_reply, joint_question_answer, question_answer_reply, reconcile_semantic_slots, resolve_question_answer,
                      store_question_detail)
@@ -52,7 +52,7 @@ from nlp import (DIFFICULTY_SWALLOWING, SWALLOWING_PAIN, extract_symptoms_with_c
 from response_plan import plan_response, render_response
 from safety import (assess_safety, emergency_reply, medical_review, medical_review_reply, review_action,
                     safety_case, safety_check_is_current, safety_report)
-from semantic_reconciliation import reconcile_symptom_proposals
+from semantic_reconciliation import local_sleep_report, reconcile_symptom_proposals
 from storage import Store
 from turn_semantics import (acknowledge_affect, affect_observations, record_turn_semantics, separate_affect_mentions,
                             uncertain_complaints)
@@ -548,8 +548,19 @@ def chat_turn(message, intent, turn_id):
                                       and m["temporal"] == "current" for m in baseline_understood["mentions"]):
                     baseline_case["pending_question"] = None
                     g.question_answered, g.answer_source = True, "semantic"
+    if not (informational or general_question or safety_pending) and local_sleep_report(
+            message, baseline_understood, excluded_terms=excluded_terms):
+        codes.add("restlessness")
+        move = None
     primary, conversational_intent = route_turn(message, conv, baseline_understood, conversational_intent, move, changes,
                                                 general_question=general_question, affect=g.turn_affect)
+    group_time = None
+    if not (codes or changes or paused or safety_pending or other_reports or informational):
+        group_time = shared_onset(conv, message)
+        if group_time:
+            primary, conversational_intent = "clarification", "shared_onset"
+            baseline_understood["block_relative_slots"] = True
+            move = None
     if not changes and not informational and test_result_fragment(message):
         primary, conversational_intent = "unknown", "condition_reference"
     if safety_pending and (short or move == "acknowledgement"):
@@ -674,7 +685,8 @@ def chat_turn(message, intent, turn_id):
             r"\b(?:khong|hong)(?: vay)?[!. ]*$|\b(?:cho (?:toi|tui|minh|em) hoi|xin hoi)\b",
             fold_text(message))
         interrupts = (conversational_intent != "off_topic" or competing_question or prior_question.get("field") == "age")
-        keeps_context = (conversational_intent in {"acknowledgement", "confirm_reference", "condition_reference", "pending_mismatch", "age_clarification"}
+        keeps_context = (conversational_intent in {"acknowledgement", "confirm_reference", "condition_reference",
+                                                  "pending_mismatch", "age_clarification", "description_help"}
                          or (paused and conversational_intent == "clarification"))
         if conv.get("pending_question") and interrupts and not keeps_context:
             conv["pending_paused"] = conversational_intent
@@ -735,6 +747,15 @@ def chat_turn(message, intent, turn_id):
             _, understood["onset_answer"] = understood["onset_correction"]
         update_profile(conv, message, understood)
         merge_facts(conv, understood)
+        if group_time and conversational_intent == "shared_onset":
+            targets, stamp = group_time
+            for code in targets:
+                fact = conv["facts"][code]
+                store_slots(fact, {"duration": (stamp, message)}, conv["turn_count"])
+                fact["time_kind"] = duration_kind(stamp)
+            if targets and pending_field == "duration" and (not prior_question.get("target_symptom")
+                                                           or prior_question["target_symptom"] in targets):
+                conv["pending_question"] = None
         if bound:
             if bound["field"] == "presence" or store_question_detail(conv, bound):
                 conv["pending_question"] = None
@@ -893,6 +914,15 @@ def chat_turn(message, intent, turn_id):
                 conv["pending_question"] = {"kind": "clarification", "symptom": symptom,
                                             "text": f"Hiện bạn còn {label} không?"}
                 activate_question(conv)
+        elif (conversational_intent == "symptoms" and len(codes) == 1 and not inference.get("priority")
+              and understood.get("unknown") and re.search(r"\b(?:co|bi)\b.+\bhay (?:khong|hong)\b", fold_text(message))
+              and conv["facts"].get(next(iter(codes)), {}).get("state") == "unknown"):
+            symptom = next(iter(codes))
+            label = symptoms_to_vietnamese([symptom])[0].lower()
+            executed_action = "clarification"
+            reply = f"Mình để {label} ở trạng thái chưa rõ. Hiện bạn có {label} không?"
+            conv["pending_question"] = {"kind": "clarification", "symptom": symptom, "text": reply}
+            activate_question(conv)
         elif conversational_intent in {"swallowing_question", "swallowing_history", "swallowing_able", "swallowing_absent",
                                        "swallowing_resolved"} and not inference.get("priority"):
             reply = side_reply(conv, message, conversational_intent)
@@ -921,8 +951,20 @@ def chat_turn(message, intent, turn_id):
             conv["pending_question"] = None
             conv.pop("pending_paused", None)
             reply = "Ừ, mình bỏ qua câu đó. Bạn có thể kể tiếp điều thấy quan trọng."
+        elif age_update.get("age_unavailable") == "unsure" and not continuing and not inference.get("priority"):
+            reply = ("Mình chưa đủ thông tin xác định nhóm tuổi nên chỉ có thể trao đổi thông tin chung. "
+                     "Bạn vẫn có thể kể thêm triệu chứng hoặc cho biết tuổi khi chắc chắn.")
         elif conversational_intent == "age_preference" and not inference.get("priority"):
             reply = "Được, bạn có thể bỏ qua phần tuổi. Mình vẫn có thể ghi nhận dấu hiệu và trao đổi thông tin sức khỏe chung."
+        elif conversational_intent == "shared_onset" and not inference.get("priority"):
+            targets, stamp = group_time
+            if targets:
+                signs = " và ".join(symptoms_to_vietnamese(targets)).lower()
+                reply = f"Mình ghi nhận {signs} bắt đầu {stamp}."
+            else:
+                reply = "Bạn đang nói tới hai dấu hiệu nào? Mình chưa gắn thời điểm này cho triệu chứng nào."
+                if conv.get("pending_question"):
+                    conv["pending_paused"] = "slot_reference"
         elif conversational_intent == "intermittent" and not inference.get("priority"):
             reply = "Mình ghi nhận triệu chứng xuất hiện từng lúc. Bạn nhớ lần đầu gặp tình trạng này là khi nào?"
         elif conversational_intent == "onset_context":
@@ -985,7 +1027,13 @@ def chat_turn(message, intent, turn_id):
                 or (inference.get("needs_age") and conversational_intent in {"assessment", "care"})):
                 followup = next_question(conv, inference, suggestions,
                                          requested_assessment=conversational_intent in {"assessment", "care"})
+                if (conversational_intent == "assessment" and inference.get("needs_age")
+                        and (conv.get("pending_question") or {}).get("field") == "age"
+                        and not (safety_pending or other_reports or profile.get("age_unavailable"))):
+                    activate_question(conv)
             added_signs = [code for code in present if previous_facts.get(code, {}).get("state") != "present"]
+            if conversational_intent == "interview_help" and conv.get("pending_question") and not inference.get("priority"):
+                activate_question(conv)
             reply = compose_reply(conv, inference, conversational_intent, message, added_signs=added_signs)
             if repeated_onset and not inference.get("priority"):
                 reply = "Mình đã ghi thời gian bạn vừa nhắc. Bạn có thể kể thêm điều mới thấy khó chịu."
@@ -1016,7 +1064,9 @@ def chat_turn(message, intent, turn_id):
                     and (waiting := conv.get("pending_question")) and not conv.get("pending_paused")
                     and (waiting.get("field") == "age" or inference.get("interview_question"))):
                 reply += "\n\n" + waiting["text"]
-            if continuing and age_update.get("age_unavailable"):
+            if continuing and age_update.get("age_unavailable") == "unsure":
+                reply = "Mình chưa xác định được nhóm tuổi của bạn. " + reply
+            elif continuing and age_update.get("age_unavailable"):
                 reply = "Mình bỏ qua phần tuổi nhé. " + reply
             elif unavailable == "temperature_unavailable":
                 reply = "Mình ghi nhận bạn chưa có số đo. " + reply
@@ -1027,7 +1077,7 @@ def chat_turn(message, intent, turn_id):
             if followup:
                 activate_question(conv)
                 reply += "\n\n" + ("Để phân biệt rõ hơn: " if followup["kind"] == "differential" else "") + followup["text"]
-        if not move and has_update and clinical:
+        if not move and (has_update and clinical or conversational_intent == "assessment" and present):
             conv["focus"] = "symptoms"
         elif clarify:
             conv.pop("focus", None)

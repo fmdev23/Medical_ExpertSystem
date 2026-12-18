@@ -54,8 +54,7 @@ def affect_observations(text, proposed=()):
             start = actual.index(evidence)
             proposed_by_kind.setdefault(row["kind"], []).append((start, start + len(evidence)))
     observations = []
-    for kind, pattern in (*_AFFECT_PATTERNS.items(), *(
-            (kind, _AFFECT_PARAPHRASES[kind]) for kind in proposed_by_kind if kind in _AFFECT_PARAPHRASES)):
+    for kind, pattern in (*_AFFECT_PATTERNS.items(), *_AFFECT_PARAPHRASES.items()):
         paraphrase = pattern is _AFFECT_PARAPHRASES.get(kind)
         for match in pattern.finditer(view.text):
             if re.match(r"[^,.!;?]*\?", view.text[match.end():]):
@@ -67,7 +66,7 @@ def affect_observations(text, proposed=()):
             ended = _ENDED_SCOPE.search(left) if not _STILL_SCOPE.search(left) else None
             denied = _EFFECT_SCOPE.search(left) or ended
             agrees = any(a <= start < end <= b for a, b in proposed_by_kind.get(kind, ()))
-            if paraphrase and not agrees:
+            if paraphrase and not agrees and kind != "anxiety":
                 continue
             evidence = actual[start:end]
             if (kind == "fear" and re.search(r"\bsố\b", evidence.lower())) or (
@@ -83,7 +82,7 @@ def affect_observations(text, proposed=()):
                          else "low" if re.search(r"\bhoi$", left.strip()) else None)
             observations.append((start, {"kind": kind, "state": state,
                                          "evidence": evidence, "temporal": temporal, "confidence": "explicit",
-                                         "source": "groq" if paraphrase else "local+groq" if agrees else "local",
+                                         "source": "groq" if paraphrase and agrees else "local+groq" if agrees else "local",
                                          "validation": "grounded", **({"intensity": intensity} if intensity else {})}))
     latest = {}
     for _, item in sorted(observations, key=lambda row: row[0]):

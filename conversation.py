@@ -214,7 +214,7 @@ def stated_age(text, *, bare=False, known=None):
         if unit:
             if tail and (not tail.startswith(" ") or re.match(
                     r" (?:ha|chua|hay|hoac|hoi do|luc do|nam ngoai|nam sau|tro len|tro xuong|"
-                    r"den|thang|tuan|truoc|(?:co )?(?:dung|phai) khong)\b", tail)):
+                    r"den|thang|tuan|truoc|cach day|hoi (?:nam|thang|tuan)|(?:co )?(?:dung|phai) khong)\b", tail)):
                 continue
         elif bare or (age_frame and person):
             quantity = re.sub(r"(?:t| roi| nha| nghen| a)$", "", quantity)
@@ -239,6 +239,14 @@ def age_statement(text, profile, *, awaiting=False, confirm_group=False, in_medi
         report = parts[-1].strip(" ,")
     phrase = dialogue_phrase(report)
     has_question = report.rstrip().endswith("?")
+    # Hai mệnh đề tự khai khác nhau không tạo được một tuổi duy nhất.
+    # Chỉ xét số kèm đơn vị sau khi đã tách chủ thể và lời đính chính.
+    declared = {v for part in re.split(r"[,;.!]|\b(?:va|hoac|hay)(?: la)?\b", phrase)
+                if "tuoi" in part and (v := stated_age(part.strip())) is not None}
+    if not has_question and (len(declared) > 1 or re.search(
+            r"\b(?:chua|khong|chang) (?:chac|ro|biet)(?: chan)? (?:la |minh |minh la )?"
+            r"(?:nguoi (?:lon|truong thanh)|truong thanh|(?:da )?du (?:18|muoi tam) tuoi)\b", phrase)):
+        return {"age_unavailable": "unsure"}
     if (not has_question and re.search(
             r"\b(?:khong (?:nho|chac|ro)|hinh nhu|co le|chac la)\b[^,;.!?]{0,32}\b\d{1,3} tuoi\b", phrase)):
         return {"age_unavailable": "unsure"}
@@ -251,7 +259,7 @@ def age_statement(text, profile, *, awaiting=False, confirm_group=False, in_medi
     short = short_answer_state(phrase)
     if confirm_group and short in {"confirmed", "denied"}:
         return {"age_group": "adult" if short == "confirmed" else "minor"}
-    if (re.search(r"\b(?:khong (?:muon|tien) (?:noi|khai|cho biet)(?: ro)? tuoi|"
+    if (re.search(r"\b(?:khong (?:muon|tien) (?:noi|khai|cho biet|tra loi)(?: ro| ve)? tuoi|"
                   r"(?:xin )?giu kin tuoi|bo qua (?:cau hoi |chuyen )?tuoi|"
                   r"tuoi (?:thi )?(?:(?:toi|tui|minh|em) )?(?:xin giu kin|(?:xin )?khong (?:muon|tien) (?:noi|khai)))\b", phrase)
             or (awaiting and re.fullmatch(r"(?:(?:toi|tui|minh|em) )?khong (?:muon|tien) (?:noi|tra loi)(?: dau)?", phrase))
@@ -356,6 +364,12 @@ def understand_turn(text, conv, method="dictionary", *, excluded_terms=(), allow
     recent_turn = max((fact["turn"] for fact in conv["facts"].values()), default=-1)
     other_subject_since = conv.get("last_other_report", -1) > recent_turn
     phrase = dialogue_phrase(answer)
+    # Chỉ nhận lựa chọn về cơ thể ngay sau câu hỏi phân biệt hai nghĩa của “mệt”.
+    if (allow_implicit and (conv.get("last_dialogue_outcome") or {}).get("action") == "fatigue_question"
+            and (re.fullmatch(r"(?:met )?trong nguoi(?: thoi| a)?", phrase)
+                 or (re.fullmatch(r"(?:met )?co the(?: thoi| a)?", phrase)
+                     and "cơ thể" in unicodedata.normalize("NFC", text.lower())))):
+        return {"confirmed": ["fatigue"], "intensities": {}}
     if allow_implicit and re.fullmatch(
             r"(?:(?:toi|tui|minh|em) )?(?:(?:toi gio|den gio|(?:hom |bua )?nay|gio|bay gio) )?"
             r"(?:(?:da )?het(?: han| tron)?|da khoi|dut)(?: roi)?", phrase):
