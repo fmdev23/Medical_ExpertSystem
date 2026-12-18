@@ -79,7 +79,7 @@ def grade(t, r):
     return [name for name, ok in check.items() if not ok]
 
 
-def evaluate(split, timeout=False):
+def evaluate(split, timeout=False, *, suite=None, scorer=grade):
     rows = []
     timing = {}
     def timed(fn):
@@ -105,9 +105,10 @@ def evaluate(split, timeout=False):
             def unavailable(candidate, text, body, *, timeout, decoder):
                 return mock_completion(text, {"proposal": {"failure": "timeout"}}, decoder)
             upstream = stack.enter_context(patch("semantic_cloud.complete", side_effect=unavailable))
-        for name in ("understand_turn", "assess_case", "save_session"):
+        for name in ("understand_turn", "assess_case", "save_session", "route_turn", "merge_facts",
+                     "assess_safety", "compose_reply", "update_profile"):
             stack.enter_context(patch.object(web, name, timed(getattr(web, name))))
-        for case in cases():
+        for case in cases() if suite is None else suite:
             if split != "all" and (case["split"] == "holdout") != (split == "holdout"):
                 continue
             client = web.app.test_client()
@@ -126,7 +127,17 @@ def evaluate(split, timeout=False):
                             and s["followup"] == result["pending_question"],
                             results=[d["name_vi"] for d in s["results"]],
                             **{k: s[k] for k in ("profile", "dialogue", "facts", "safety", "urgent")})
-                data["errors"] = grade(t, data)
+                if suite is not None:
+                    data.update(primary=result["primary_intent"], candidates=s["results"],
+                                semantic=result["processing"].get("turn_semantics", {}),
+                                historical=s["historical_mentions"])
+                    with client.session_transaction() as session:
+                        snapshot = web.get_store().load(session["sid"])
+                    data["question"] = snapshot.get("question_context")
+                    data["storage"] &= (snapshot["facts"] == s["facts"] and snapshot["profile"] == s["profile"]
+                                        and snapshot.get("pending_question") == s["followup"]
+                                        and snapshot.get("last_results", []) == s["results"])
+                data["errors"] = scorer(t, data)
                 if timeout:
                     data["calls"] = upstream.call_count
                     data["provider_status"] = (result["processing"].get("semantic") or {}).get("status")

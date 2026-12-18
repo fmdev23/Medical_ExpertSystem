@@ -47,7 +47,8 @@ from diagnosis_data import DDX_SOURCE, DEMO_LABELS
 from intent_router import emotion_kind, route_turn, separate_information, side_reply
 from knowledge_base import get_knowledge_status
 from medical_entities import original_annotations, report_entities
-from nlp import (DIFFICULTY_SWALLOWING, SWALLOWING_PAIN, extract_symptoms_with_context, factual_text, fold_text, format_temperature, split_subject_views,
+from nlp import (DIFFICULTY_SWALLOWING, SWALLOWING_PAIN, UNCERTAIN_PRESENCE, fold_assertions,
+                 extract_symptoms_with_context, factual_text, fold_text, format_temperature, split_subject_views,
                  swallowing_difficulty_state, symptoms_to_vietnamese, visible_symptom_codes)
 from response_plan import plan_response, render_response
 from safety import (assess_safety, emergency_reply, medical_review, medical_review_reply, review_action,
@@ -684,7 +685,8 @@ def chat_turn(message, intent, turn_id):
         competing_question = message.rstrip().endswith("?") or re.search(
             r"\b(?:khong|hong)(?: vay)?[!. ]*$|\b(?:cho (?:toi|tui|minh|em) hoi|xin hoi)\b",
             fold_text(message))
-        interrupts = (conversational_intent != "off_topic" or competing_question or prior_question.get("field") == "age")
+        interrupts = (conversational_intent != "off_topic" or competing_question or prior_question.get("field") == "age"
+                      or conv["facts"].get(prior_question.get("symptom"), {}).get("state") == "unknown")
         keeps_context = (conversational_intent in {"acknowledgement", "confirm_reference", "condition_reference",
                                                   "pending_mismatch", "age_clarification", "description_help"}
                          or (paused and conversational_intent == "clarification"))
@@ -914,15 +916,20 @@ def chat_turn(message, intent, turn_id):
                 conv["pending_question"] = {"kind": "clarification", "symptom": symptom,
                                             "text": f"Hiện bạn còn {label} không?"}
                 activate_question(conv)
-        elif (conversational_intent == "symptoms" and len(codes) == 1 and not inference.get("priority")
-              and understood.get("unknown") and re.search(r"\b(?:co|bi)\b.+\bhay (?:khong|hong)\b", fold_text(message))
-              and conv["facts"].get(next(iter(codes)), {}).get("state") == "unknown"):
-            symptom = next(iter(codes))
-            label = symptoms_to_vietnamese([symptom])[0].lower()
+        elif (conversational_intent == "symptoms" and codes and not inference.get("priority")
+              and understood.get("unknown") and (UNCERTAIN_PRESENCE.search(fold_assertions(message))
+                  or re.search(r"\b(?:co|bi)\b.+\bhay (?:khong|hong)\b", fold_text(message)))
+              and all(conv["facts"].get(c, {}).get("state") == "unknown" for c in codes)):
             executed_action = "clarification"
-            reply = f"Mình để {label} ở trạng thái chưa rõ. Hiện bạn có {label} không?"
-            conv["pending_question"] = {"kind": "clarification", "symptom": symptom, "text": reply}
-            activate_question(conv)
+            label = ", ".join(symptoms_to_vietnamese(sorted(codes))).lower()
+            if len(codes) > 1:
+                conv["pending_question"] = None
+                conv.pop("pending_paused", None)
+                reply = f"Trong các dấu hiệu vừa kể ({label}), bạn nhớ rõ mình có dấu hiệu nào?"
+            else:
+                reply = f"Mình để {label} ở trạng thái chưa rõ. Hiện bạn có {label} không?"
+                conv["pending_question"] = {"kind": "clarification", "symptom": next(iter(codes)), "text": reply}
+                activate_question(conv)
         elif conversational_intent in {"swallowing_question", "swallowing_history", "swallowing_able", "swallowing_absent",
                                        "swallowing_resolved"} and not inference.get("priority"):
             reply = side_reply(conv, message, conversational_intent)
@@ -933,6 +940,8 @@ def chat_turn(message, intent, turn_id):
             if conv.get("pending_question"):
                 conv["pending_paused"] = conversational_intent
         elif conversational_intent == "resume" and not inference.get("priority"):
+            # Nhắc lại chủ đề không xác nhận dấu hiệu trong câu hỏi cũ.
+            g.question_answered, g.answer_source = False, None
             question = conv.get("pending_question")
             topics = set(conv.get("pending_topics", ()))
             if question and question.get("symptom"):

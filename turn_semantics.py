@@ -12,8 +12,8 @@ AFFECT_LABELS = {
     "loneliness": "đang thấy cô đơn", "distress": "đang thấy bế tắc",
 }
 _AFFECT_CUES = {
-    "sadness": r"rau|buon(?!\s+(?:non|oi|ngu|tieu|di ngoai|di cau|cuoi)\b)|chan nan|nang long",
-    "worry": r"lo lang|(?:hoi|rat|dang|van) lo|lo(?= (?:khong|chua) biet)|lo (?:qua|lam|vi|cho)\b",
+    "sadness": r"rau|buon(?!\s+(?:non|oi|ngu|tieu|di ngoai|di cau|cuoi)\b)|chan nan|nang long|met (?:trong )?long",
+    "worry": r"lo lang|(?:hoi|rat|dang|van) lo|lo(?= (?:khong|chua) biet)|lo (?:qua|lam|vi|cho|trong nguoi)\b",
     "anxiety": r"bat an|thap thom|lo au|trong (?:long|da)(?: (?:toi|tui|minh|em))? bon chon(?: khong yen)?",
     "fear": r"(?:hoi|rat|dang|thay) so\b(?! (?:do|lieu|lan|tien|luong|dien)\b)|so (?:qua|lam|hai)\b|"
             r"so(?= (?:(?:minh|toi|tui|em) )?(?:se|sap|lai|co the)\b)",

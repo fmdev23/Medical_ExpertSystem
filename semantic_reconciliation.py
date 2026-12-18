@@ -114,6 +114,9 @@ def reconcile_symptom_proposals(text, understood, proposal, known, *, excluded_t
         checked_mentions = {m["code"]: m for m in checked["mentions"]}
         for code, (item, span, scope, _) in direct.items():
             mention = checked_mentions.get(code)
+            # Quy tắc tại chỗ chỉ xác định cụm từ. NLP quyết định mốc quá khứ.
+            if method == "local_rule" and mention and mention["temporal"] == "past":
+                item = dict(item, state="historical")
             if not mention or not _overlaps(span, mention.get("span")) or not _same_state(mention, item):
                 decisions.append({"code": code, "status": "assertion_unverified", "evidence": item["evidence"]})
                 continue

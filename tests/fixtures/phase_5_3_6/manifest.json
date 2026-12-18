@@ -1,0 +1,37 @@
+{
+  "development": {
+    "sha256": "0a1c8e254457a593809ba3c6539572d3a006d97c71649dce58c738c6b5830457",
+    "sessions": 60,
+    "turns": 116
+  },
+  "holdout": {
+    "sha256": "62f76016f4653831e7d4299ab3d1c2c64a1aea8666bf3a3f1a70c81a1107f96e",
+    "sessions": 15,
+    "turns": 42
+  },
+  "long_dialogues": {
+    "sha256": "aca7e6f8cfc98c49ab8edffacc6c761b7f1321468afff2c4e13a818067f63f6e",
+    "sessions": 12,
+    "turns": 180
+  },
+  "mandatory": {
+    "sha256": "e657adc1f2ae554bed9480fad77d40f3509100024459423999b39a8250c8462f",
+    "sessions": 27,
+    "turns": 87
+  },
+  "challenge": {
+    "sha256": "825a56a001cd37e6b63707e3265c07843cbdf0c77bf28208f09d16fada725a99",
+    "sessions": 15,
+    "turns": 44
+  },
+  "reserve": {
+    "sha256": "9fba4038afbfb233974669f1a1f8e7356bf90f9527a2f359255fbf2d6ef84b57",
+    "sessions": 15,
+    "turns": 44
+  },
+  "validation": {
+    "sha256": "c0a78f7a4e288de6f0c9a6e3b562fd863e2690c4afecbf66fdc1bf75a65b6abe",
+    "sessions": 15,
+    "turns": 45
+  }
+}

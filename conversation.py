@@ -1,6 +1,7 @@
 """Conversation facts; explicit latest assertions override earlier states."""
 import re
 import unicodedata
+from nlp_text import TextView, search_view
 from nlp import (DIFFICULTY_SWALLOWING, SYMPTOM_DISPLAY, assertion_clauses, extract_symptoms_with_context, factual_text,
                  fold_assertions, reports_normal_swallowing, symptoms_to_vietnamese, visible_symptom_codes)
 
@@ -239,6 +240,24 @@ def age_statement(text, profile, *, awaiting=False, confirm_group=False, in_medi
         report = parts[-1].strip(" ,")
     phrase = dialogue_phrase(report)
     has_question = report.rstrip().endswith("?")
+    # So sánh các mệnh đề cùng chủ thể trước khi chấp nhận một con số.
+    parts = re.split(r"[,;.!]|\b(?:nhung|hien tai|bay gio|va)\b", phrase)
+    if not has_question:
+        groups = [_age_group(part.strip(), awaiting, revoke=True) for part in parts]
+        explicit = {g["age_group"] for g in groups if "age_group" in g}
+        exact = stated_age(report)
+        if exact is not None:
+            explicit.add("adult" if exact >= 18 else "minor")
+        if len(explicit) > 1:
+            return {"age_unavailable": "unsure"}
+        if re.search(r"\b(?:khong|chua|chang) (?:con )?chac(?: chan)? (?:minh |toi |tui |em )?(?:la )?"
+                     r"(?:nguoi (?:lon|truong thanh)|(?:da )?du (?:18|muoi tam) tuoi)\b", phrase):
+            return {"age_unavailable": "unsure"}
+        if re.search(r"\b\d{1,3} (?:hay|hoac)(?: la)? \d{1,3} tuoi\b", phrase):
+            return {"age_unavailable": "unsure"}
+        denied = re.search(r"\bkhong phai (?:la )?(\d{1,3}) tuoi\b", phrase)
+        if denied and profile.get("age") == int(denied[1]) and not explicit and exact is None:
+            return {"age_unavailable": "unsure"}
     # Hai mệnh đề tự khai khác nhau không tạo được một tuổi duy nhất.
     # Chỉ xét số kèm đơn vị sau khi đã tách chủ thể và lời đính chính.
     declared = {v for part in re.split(r"[,;.!]|\b(?:va|hoac|hay)(?: la)?\b", phrase)
@@ -261,6 +280,7 @@ def age_statement(text, profile, *, awaiting=False, confirm_group=False, in_medi
         return {"age_group": "adult" if short == "confirmed" else "minor"}
     if (re.search(r"\b(?:khong (?:muon|tien) (?:noi|khai|cho biet|tra loi)(?: ro| ve)? tuoi|"
                   r"(?:xin )?giu kin tuoi|bo qua (?:cau hoi |chuyen )?tuoi|"
+                  r"dung hoi(?: them)?(?: ve)? tuoi(?: cua)? (?:toi|tui|minh|em)\b|"
                   r"tuoi (?:thi )?(?:(?:toi|tui|minh|em) )?(?:xin giu kin|(?:xin )?khong (?:muon|tien) (?:noi|khai)))\b", phrase)
             or (awaiting and re.fullmatch(r"(?:(?:toi|tui|minh|em) )?khong (?:muon|tien) (?:noi|tra loi)(?: dau)?", phrase))
             or ((awaiting or in_medical_context) and re.search(
@@ -281,8 +301,8 @@ def age_statement(text, profile, *, awaiting=False, confirm_group=False, in_medi
 
 
 def _age_group(phrase, awaiting, *, revoke):
-    prefix = rf"(?:da )?(?:{_AGE_PERSON} )?"
-    span = re.fullmatch(prefix + r"(?:tuoi )?(?:tu )?(\d{1,3})\s*(?:den|toi|[-–])\s*(\d{1,3}) tuoi", phrase)
+    prefix = rf"(?:(?:a|da) )?(?:{_AGE_PERSON} )?"
+    span = re.fullmatch(prefix + r"(?:tuoi )?(?:(?:tu|khoang|tam) )?(\d{1,3})\s*(?:den|toi|[-–])\s*(\d{1,3}) tuoi", phrase)
     if span:
         lower, upper = map(int, span.groups())
         if 0 <= lower < upper <= 120 and (lower >= 18 or upper < 18):
@@ -403,6 +423,22 @@ def understand_turn(text, conv, method="dictionary", *, excluded_terms=(), allow
         if analysis["status"]!="ready":
             return {"confirmed":[],"denied":[],"resolved":[],"unknown":[],"intensities":{},"model_error":analysis["status"]}
         result=analysis["extraction"]
+    sleep = conv["facts"].get("restlessness", {})
+    if ("restlessness" in conv["confirmed_symptoms"] or "restlessness" in result.get("confirmed", ())
+            or (sleep.get("temporal") == "past" and sleep.get("turn") == conv["turn_count"] - 1
+                and not other_subject_since)):
+        view = search_view(TextView.from_text(factual_text(text)))
+        recovery = re.search(r"(?:^|[.,;!]\s*|\b(?:nhung|gio) )(?:(?:toi|tui|minh|em|da) )*"
+                             r"(ngu ngon (?:tro )?lai)(?: roi)?[.! ]*$", view.text)
+        if recovery and not text.rstrip().endswith("?"):
+            for field in SHORT_ANSWERS:
+                result[field] = [c for c in result.get(field, ()) if c != "restlessness"]
+            result["resolved"].append("restlessness")
+            span = view.span(*recovery.span(1))
+            mention = dict(code="restlessness", state="resolved", temporal="current", span=span, clause_span=span,
+                           context=recovery[0], intensity=1.0, severity="unspecified")
+            result["mentions"] = [m for m in result.get("mentions", ()) if m["code"] != "restlessness"] + [mention]
+            result.setdefault("all_mentions", []).append(mention)
     if (DIFFICULTY_SWALLOWING in conv["confirmed_symptoms"]
             and not any(DIFFICULTY_SWALLOWING in result.get(field, ()) for field in ("confirmed", "denied", "resolved"))
             and reports_normal_swallowing(text)):
@@ -497,6 +533,15 @@ def _merge_fever_levels(conv, updates, mentions, prior_fever, prior_high):
             conv["intensities"].pop("high_fever", None)
 
 
+def _set_trend(fact, trend):
+    """Mốc của diễn biến cũ không phải mốc cho diễn biến mới."""
+    if fact.get("trend") != trend:
+        fact.pop("trend_time", None)
+        if "trend_time" in fact.get("slot_evidence", {}):
+            fact["slot_evidence"] = {k: v for k, v in fact["slot_evidence"].items() if k != "trend_time"}
+    fact["trend"] = trend
+
+
 def merge_facts(conv, result):
     """Maintain one canonical state per concept; views are derived, never parallel."""
     states = [("present", "confirmed"), ("absent", "denied"), ("resolved", "resolved"), ("unknown", "unknown")]
@@ -530,7 +575,7 @@ def merge_facts(conv, result):
                 if state == "present" and mention.get("frequency"):
                     item["frequency"] = mention["frequency"]
                 if state == "present" and mention.get("trend"):
-                    item["trend"] = mention["trend"]
+                    _set_trend(item, mention["trend"])
                 if state == "present" and mention.get("quality"):
                     item["quality"] = mention["quality"]
                 if state == "present" and "persistent_on_standing" in mention:
@@ -614,11 +659,11 @@ def record_progress(conv, text):
         fact["severity"] = "low"
         wording = "đang ở mức nhẹ"
     elif dialogue_move(text) == "unchanged":
-        fact["trend"] = "unchanged"
+        _set_trend(fact, "unchanged")
         wording = "vẫn như trước"
     else:
         worsened = re.search(r"\b(?:nang|te hon|kho chiu hon)\b", phrase)
-        fact["trend"] = "worse" if worsened else "improving"
+        _set_trend(fact, "worse" if worsened else "improving")
         wording = "nặng hơn" if worsened else "đã đỡ hơn"
     fact["turn"] = conv["turn_count"]
     return code, wording

@@ -55,7 +55,10 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
     physical_fatigue = "fatigue" in codes and (bodily_frame or (explicit_fatigue and conv.get("focus") != "mental_health"))
     sleep_report = "restlessness" in codes and re.search(
         r"\b(?:ngu khong duoc|khong ngu duoc|kho ngu|tran troc)\b", phrase)
-    explicit_sleep = (sleep_report and (detail == "assessment" or feeling or conv.get("focus") != "mental_health")
+    # “Trằn trọc” khi tâm sự có thể chỉ nỗi lo, còn khó ngủ là lời kể trực tiếp.
+    explicit_sleep = (sleep_report and (detail == "assessment" or feeling or conv.get("focus") != "mental_health"
+                                       or (codes == {"restlessness"} and
+                                           re.search(r"\b(?:kho ngu|ngu khong duoc|khong ngu duoc)\b", phrase)))
                       or "restlessness" in codes and re.search(r"\b(?:ngu khong ngon|vao (?:duoc )?giac|chop mat)\b", phrase))
     if (conv.get("confirmed_symptoms") and "fatigue" in codes
             and re.search(r"\b(?:van con met|met du lam)\b", phrase) and not feeling):
@@ -68,8 +71,10 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
     if not (codes or changes or age) and re.fullmatch(
             r"(?:(?:hoi )?(?:sang|trua|chieu|toi)(?: nay| qua)?[, ]+)?"
             r"(?:(?:toi|tui|minh|em) )?(?:(?:da|vua|moi|lo|co) )?(?:uong|nuot) "
-            r"(?:khoang )?\d+ vien(?: thuoc)?(?: roi)?", phrase):
+            r"(?:khoang )?(?:\d+|mot|hai|ba|bon|nam) vien(?: thuoc)?(?: roi| hoi sang| toi qua| sang nay)?", phrase):
         return "unknown", "medication_quantity"
+    if not (codes or changes) and re.search(r"\b(?:khong|chua) (?:nho|biet|ro) (?:ten |loai )?thuoc\b", phrase):
+        return "unknown", "unknown_medicine"
     if not (codes or changes or age or general_question or text.rstrip().endswith("?")):
         if (len(conv["confirmed_symptoms"]) >= 2 and re.search(
                 r"\b(?:xuat hien|bat dau|khoi phat) (?:khong cung (?:luc|thoi diem)|"
@@ -93,7 +98,8 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
         return "clarification", "skip_question"
     resume = re.fullmatch(r"(?:(?:thoi|toi|tui|minh|em)[, ]+)?(?:quay lai|tro lai|noi tiep) (?:vu |chuyen |cau hoi )?"
                           r"(?:ve )?([^,;.!?]{1,45})", phrase)
-    if resume and (conv["facts"] or pending) and not re.search(r"\b(?:tui|toi|minh|van|dang|moi|lai bi|bi them)\b", resume[1]):
+    if resume and (conv["facts"] or pending) and not re.search(r"\b(?:tui|toi|minh|van|dang|moi|lai bi|bi them)\b",
+                                                               re.sub(r" cua (?:toi|tui|minh|em)$", "", resume[1])):
         if not has_physical and (emotion_kind(resume[1]) or re.search(r"\b(?:cam xuc|tam trang|tinh than)\b", resume[1])):
             return "emotional_support", "resume_emotional"
         return "clarification", "resume"
@@ -285,6 +291,8 @@ def route_turn(text, conv, understood, detail, move, changes, *, general_questio
 
 
 def side_reply(conv, text, detail):
+    if detail == "unknown_medicine":
+        return "Mình chưa rõ bạn đã dùng thuốc gì nên không thể nhận xét về liều. Nếu còn vỏ thuốc, bạn có thể xem lại tên và hàm lượng."
     if detail == "description_help":
         return "Bạn cứ kể cảm giác bằng lời của mình, hoặc bỏ qua chi tiết này nếu chưa rõ nhé."
     if detail == "separate_onsets":
@@ -294,7 +302,7 @@ def side_reply(conv, text, detail):
     if detail == "medication_quantity":
         # https://www.nhs.uk/conditions/poisoning/
         return ("Nếu nghi đã uống quá liều, hãy liên hệ cấp cứu ngay, đừng chờ mình trả lời. "
-                "Chỉ biết số viên thì chưa thể đánh giá nguy cơ. Bạn đã uống gì, hàm lượng bao nhiêu và lúc nào?")
+                "Chỉ biết số viên thì chưa thể đánh giá nguy cơ. Bạn đã uống thuốc gì, hàm lượng bao nhiêu và lúc nào?")
     if detail == "age_clarification":
         return "Bạn chỉ cần cho biết đã đủ 18 tuổi chưa, hoặc bỏ qua nếu chưa muốn chia sẻ."
     if detail == "record_instruction":

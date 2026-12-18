@@ -176,7 +176,7 @@ def detail_duration(text):
             first = f"{first} {end}"
         return " ".join(part for part in (first, period, ending) if part)
     relative = re.search(
-        r"\b(?:từ (?:bữa |lúc )?(?:hôm qua|(?:sáng|trưa|chiều|tối|đêm) qua|sáng nay|hôm nay|sáng|trưa|chiều|tối)|"
+        r"\b(?:từ (?:bữa |lúc )?(?:hôm qua|(?:sáng|trưa|chiều|tối|đêm) qua|(?:sáng|trưa|chiều|tối) nay|hôm nay|sáng|trưa|chiều|tối)|"
         r"tuần trước|tuan truoc|hổm rày|bữa giờ|bữa nay|(?:sáng|trưa|chiều|tối) nay|tối qua|đêm qua|mấy nay|nãy giờ|từ hồi sáng(?: nay)?|"
         r"(?:sáng|trưa|chiều|tối) giờ|hồi sáng(?: nay)?|(?:mới |hồi )?nãy|một lúc trước|lâu rồi)\b", text, re.I
     )
@@ -438,6 +438,13 @@ def chat_intent(text):
     raw_text = text
     text = " ".join(re.sub(r"[,.:;]+", " ", dialogue_phrase(text)).split())
     person = r"(?:toi|tui|minh|em)"
+    if re.fullmatch(rf"{person} da (?:ke|noi|chia se) (?:voi ban )?(?:nhung )?gi(?: roi)?", text):
+        return "summary"
+    if re.search(r"\b(?:dau hieu|trieu chung) nao (?:lam|khien) ban (?:nhan dinh|danh gia)\b", text):
+        return "assessment_reason"
+    if re.search(rf"\b(?:muon biet (?:co )?(?:nhung )?kha nang (?:gi|nao)|"
+                 rf"(?:ban nghi|co the) {person} (?:dang )?(?:bi|mac) (?:benh )?gi)\b", text):
+        return "assessment"
     if re.search(rf"\b(?:{person} (?:da )?(?:ke|noi)|tinh trang (?:cua )?{person} (?:hien tai )?co) "
                  r"(?:nhung )?(?:trieu chung|dau hieu) (?:gi|nao)\b", text):
         return "summary"
@@ -824,7 +831,8 @@ def update_profile(conv, text, understood=None):
             conv["asked_questions"].append("field:duration")
         if "abdominal_pain" in understood["confirmed"] and "field:abdominal_duration" not in conv["asked_questions"]:
             conv["asked_questions"].append("field:abdominal_duration")
-        if pending.get("field") in {"duration", "abdominal_duration"} and onset_target(conv, pending) in understood["confirmed"]:
+        if (pending.get("field") in {"duration", "abdominal_duration"}
+                and onset_target(conv, pending) in (None, *understood["confirmed"])):
             conv["pending_question"] = None
     if temperature is not None and pending.get("field") == "temperature_c":
         conv["pending_question"] = None
@@ -836,7 +844,7 @@ def update_profile(conv, text, understood=None):
             if age_scope(profile) != age["age_group"] or "age_range" in age:
                 profile.pop("age", None)
                 profile.pop("age_range", None)
-        if age.get("age_unavailable") == "unsure":
+        if age.get("age_unavailable") in {"unsure", "declined"}:
             for key in ("age", "age_range", "age_group"):
                 profile.pop(key, None)
         if "age_unavailable" not in age:
@@ -879,11 +887,23 @@ def update_profile(conv, text, understood=None):
     for mention in mentions:
         code = mention["code"]
         shared = {m.get("implied_by", m["code"]) for m in mentions if m["clause_span"] == mention["clause_span"]}
+        # Mỗi cụm có mốc riêng sau tên dấu hiệu, kể cả khi nối bằng “với”.
+        if len(shared) > 1:
+            nearby = sorted((m for m in mentions if m["clause_span"] == mention["clause_span"]),
+                            key=lambda m: m["span"][0])
+            tails = [original[m["span"][1]:nearby[i+1]["span"][0] if i+1 < len(nearby) else m["clause_span"][1]]
+                     for i, m in enumerate(nearby)]
+            if all(detail_duration(t) for t in tails) and not any(m.get("trend") for m in nearby):
+                tail = tails[nearby.index(mention)]
+                times[code] = mention["duration"] = stamp = detail_duration(tail)
+                mention["time_kind"] = duration_kind(stamp)
+                slots.setdefault(code, {})["duration"] = (stamp, stamp)
         if len(shared) == 1:
             clause = before_unverified_cause(scoped[code])
             duration = detail_duration(clause)
-            if mention.get("trend") and not re.search(r"\btu\b", fold_text(clause)):
-                # Mốc đỡ hoặc nặng hơn không thay thế mốc khởi phát.
+            if mention.get("trend"):
+                if duration and re.search(r"\btu\b", fold_text(clause)):
+                    slots.setdefault(code, {})["trend_time"] = (duration, clause.strip())
                 duration = None
             episode = head_slots.get("episode_duration") if code == "headache" else None
             if duration and episode and fold_text(duration) == fold_text(episode[0]):
@@ -978,6 +998,9 @@ def update_profile(conv, text, understood=None):
     current = set(understood.get("confirmed", ()))
     past = {m["code"] for m in understood.get("mentions", ()) if m["temporal"] == "past" and m["state"] == "unknown"}
     ended = {code for key in ("denied", "resolved", "unknown") for code in understood.get(key, ())} - past
+    if "restlessness" in ended and profile.get("impact_area") == "nghỉ ngơi/giấc ngủ":
+        for field in ("impact", "impact_area", "impact_duration"):
+            profile.pop(field, None)
     if "headache" in ended:
         for field in ("headache_side", "headache_laterality", "headache_quality", "headache_severity", "headache_episode", "sensory_sensitivity"):
             profile.pop(field, None)
@@ -1600,6 +1623,11 @@ def _assessment_reply(conv, inference, intent, text, *, added_signs=()):
                 if new:
                     added = ", ".join(symptoms_to_vietnamese(new))
                     reply = (reply + " Mình ghi nhận thêm " + added + ".") if reply else f"Đã ghi nhận {added}."
+                past_signs = [code for code, fact in conv["facts"].items()
+                              if fact["turn"] == conv["turn_count"] and fact.get("temporal") == "past"]
+                if not reply and past_signs:
+                    names = ", ".join(symptoms_to_vietnamese(past_signs)).lower()
+                    reply = f"Mình đã ghi nhận {names} trước đó. Hiện chưa rõ bạn còn gặp tình trạng này không."
                 if not reply:
                     reply = ("Mình đã cập nhật tuổi và giữ các triệu chứng bạn đã kể."
                              if {"age", "age_group"} & set(conv.get("profile_updates", {}))

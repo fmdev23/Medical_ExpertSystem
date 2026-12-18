@@ -536,7 +536,7 @@ def split_subject_views(text):
     others = {}
     active = own
     source = TextView(scoped, tuple((i, i + 1) for i in range(len(text))))
-    boundary = (r"(?<=[.!?;])\s+|(?<=,)(?!\d)\s*|"
+    boundary = (r"(?<=[.!?;])\s+|(?<=,)(?!\d)\s*|\s+(?=(?:vì|vi|do|bởi vì)\s+(?:má|mẹ|me|ba|bà|vợ|chồng|anh|chị|con)\b)|"
                 r"\s+(?=(?:còn|riêng|ri[eê]ng|nh[uư]ng|mà|chớ|con rieng)\s+)|"
                 r"\s+(?=(?:v[àa]|trong khi)\s+(?:(?:(?:ngực|mũi|họng|lưng|mắt|tai|cổ|bụng|đầu) (?:của )?)?"
                 r"(?:tôi|toi|tui|mình|minh|em)|má|mẹ|me|ba|bà|vợ|vo|chồng|chong|"
@@ -667,7 +667,12 @@ def _context_patterns():
         for key in keys:
             if key.startswith("bi ") and key.removeprefix("bi ") in keys:
                 continue
-            patterns.append((code, key, re.compile(rf"(?<!\w){re.escape(key)}(?!\w)")))
+            # Chỉ cho phép kéo dài nguyên âm cuối trong cụm đã có nhiều từ.
+            # Giữ span gốc, không biến tiếng gọi “ơiii” đứng riêng thành nôn.
+            literal = re.escape(key)
+            if " " in key and key.endswith(("ai", "oi", "au", "ay")):
+                literal += "{1,4}"
+            patterns.append((code, key, re.compile(rf"(?<!\w){literal}(?!\w)")))
     return patterns
 
 
@@ -787,8 +792,12 @@ def _factual_views(folded):
 
 UNKNOWN_ONSET = re.compile(
     r"\b(?:khong|chang) (?:nho|biet|ro)(?: ro)? "
-    r"(?=(?!(?:(?:toi|tui|minh|em) )?(?:bi )?(?:khong|chua|chang|co|lieu) )"
-    r"[\w ]{1,64} tu (?:(?:khi|luc|hom|hoi) nao|bao gio)\b)"
+    r"(?=(?:(?!(?:(?:toi|tui|minh|em) )?(?:bi )?(?:khong|chua|chang|co|lieu) )"
+    r"[\w ]{1,64} )?tu (?:(?:khi|luc|hom|hoi) nao|bao gio)\b)"
+)
+UNCERTAIN_PRESENCE = re.compile(
+    r"\b(?:khong|chua|chang) (?:nho|biet|ro|chac)(?: ro)? "
+    r"(?:(?:toi|tui|minh|em) )?(?:co|con)\b(?=[^,;.!?]{1,85}\bkhong\b)"
 )
 
 
@@ -803,6 +812,8 @@ def _assertion_views(folded):
     boundaries = (r"\b(?:nhung|ma|(?:cho|chu)(?=\s+khong\b)|hien tai|hien|"
                   r"(?<!toi )(?<!den )bay gio|sau do|(?<!khong )(?<!tung )con(?!\s+cao\b))\b")
     for sentence in _factual_views(folded):
+        # Đánh dấu nghi vấn trước khi “còn” bị tách thành mệnh đề mới.
+        sentence = sentence.sub(UNCERTAIN_PRESENCE, "chua chac")
         separator = r",|" + boundaries
         if re.search(DISTANT_HISTORY, sentence.text):
             separator += "|" + CURRENT_SHIFT
@@ -1144,7 +1155,8 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
             worsening = re.match(
                 r"\s+(?:thi )?(?:hom nay |bay gio |gio )?(?:moi |dang |lai )?(?:nang|te|dau) hon\b", suffix)
             # "Nặng hơn hôm qua" so sánh với quá khứ, không kết thúc triệu chứng.
-            past = _past_mention(prefix, "" if worsening else event_suffix)
+            past = (_past_mention(prefix, "" if worsening else event_suffix)
+                    or (not code.startswith("history_") and bool(re.search(r"\btien su(?: bi)?\s*$", prefix))))
             double_negative = re.search(r"\b(?:khong|chang) phai (?:la )?(?:khong|chang|chua)\b", uncertainty)
             if question_about_sign or double_negative or _UNCERTAIN_ASSERTION.search(uncertainty):
                 state = "unknown"
@@ -1187,7 +1199,7 @@ def extract_symptoms_with_context(text: str, *, allow_other_subject: bool = Fals
                        "severity": "high" if intensity > 1 else "low" if intensity < 1 else "unspecified"}
             if tentative_report:
                 mention["assertion_reason"] = "tentative_current_report"
-            if state == "present" and _IMPROVING.search(prefix) and not re.search(r"\b(?:chua|khong) (?:do|bot)\s*$", prefix):
+            if state == "present" and (_IMPROVING.search(prefix) or re.match(r"\s+(?:thi )?(?:do|bot) hon\b", suffix)) and not re.search(r"\b(?:chua|khong) (?:do|bot)\s*$", prefix):
                 mention["trend"] = "improving"
             if state == "present" and worsening:
                 mention["trend"] = "worse"
@@ -1288,7 +1300,7 @@ def original_text(text, span):
 def _past_mention(prefix, suffix):
     history = (DISTANT_HISTORY + r"|\b(?:tung (?:bi|mac|co|thay)|"
                r"hom qua|hom kia|hom truoc|toi qua|dem qua|bua (?:qua|truoc|kia)|hoi sang|luc truoc)\b")
-    continuing = (r"\b(?:van|tu (?:bua )?(?:hom (?:qua|kia|truoc)|toi qua|dem qua|qua|kia|truoc|hoi sang|luc truoc|nam ngoai)|"
+    continuing = (r"\b(?:van|moi hoi sang|tu (?:bua )?(?:hom (?:qua|kia|truoc)|toi qua|dem qua|qua|kia|truoc|hoi sang|luc truoc|nam ngoai)|"
                   r"(?:hom (?:qua|kia|truoc)|bua (?:qua|truoc|kia)|toi qua|dem qua|hoi sang|luc truoc) "
                   r"(?:toi|den) (?:bay )?(?:gio|nay))\b")
     return bool(re.search(history, prefix + " " + suffix) and not re.search(continuing, prefix + " " + suffix))

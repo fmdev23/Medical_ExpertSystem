@@ -30,7 +30,7 @@ try {
       page.on('response', response => {
         if (response.status() >= 400) errors.push([new URL(response.url()).pathname, response.status()]);
       });
-      let received;
+      let received, loading;
       page.on('requestfinished', request => {
         if (request.url() === base + '/api/chat') received = performance.now();
       });
@@ -46,6 +46,17 @@ try {
       for (const [index, row] of scenario.turns.entries()) {
         const wait = pace_ms - (performance.now() - lastRequest);
         if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+        await page.evaluate(() => {
+          window.sawLoading = false;
+          const node = document.querySelector('#aiLoadingCard');
+          const watch = new MutationObserver(() => {
+            if (node.classList.contains('visible')) {
+              window.sawLoading = document.querySelector('#sendBtn').disabled;
+              watch.disconnect();
+            }
+          });
+          watch.observe(node, {attributes:true, attributeFilter:['class']});
+        });
         const before = performance.now();
         lastRequest = before;
         received = undefined;
@@ -53,17 +64,29 @@ try {
         const ms = performance.now() - before;
         const displayMs = received === undefined ? null : Math.max(0, before + ms - received);
         const saved = await page.evaluate(() => requestJSON('/api/case'));
+        loading = await page.evaluate(() => window.sawLoading);
+        const network = await page.evaluate(() => {
+          const req = performance.getEntriesByName(location.origin + '/api/chat').at(-1);
+          return req ? {httpMs: req.duration, deliveryMs: req.responseEnd - req.responseStart} : {};
+        });
         const screen = await view(page);
         const semantic = entry.meta.processing.semantic;
         const trace = entry.meta.processing.trace;
         records.push({ scenario: scenario.id, text: row.text, reply: entry.reply, transport: entry.transport,
           turn: saved.turn, facts: saved.facts, pending: saved.followup, safety: saved.safety, semantic, trace, screen, ms,
           profile: saved.profile, dialogue: saved.dialogue, displayMs, urgent: saved.urgent,
+          loading, ...network, primary: entry.meta.primary_intent, candidates: saved.results,
           wording: entry.meta.processing.wording_plan, affect_context: saved.affect_context,
           reconciliation: entry.meta.processing.semantic_reconciliation,
           turn_semantics: entry.meta.processing.turn_semantics,
           fact_transitions: saved.fact_transitions });
         assert.deepEqual(entry.meta.facts, saved.facts);
+        assert.equal(loading, true);
+        assert.deepEqual(entry.results, saved.results);
+        assert.deepEqual(await page.locator('#unknown-tags .sym-tag').allTextContents(),
+          saved.unknown.map(name => 'Chưa rõ: ' + name));
+        assert.equal(saved.turn, index + 1);
+        assert.equal(screen.messages.length, index + 1);
         assert.deepEqual(entry.meta.symptom_details, saved.symptom_details);
         assert.deepEqual(screen.symptoms, saved.symptoms.map(name => 'Có: ' + name));
         assert.deepEqual(screen.denied, saved.denied.map(name => 'Không: ' + name));
